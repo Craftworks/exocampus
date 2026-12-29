@@ -16,6 +16,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 Read `docs/agents/coding-standards.md` before you write or review code or tests: layout and dependencies, adding a command, names, test EPUBs, and the rule on other projects' code.
 
+Read `docs/agents/epub-pitfalls.md` before you write or review code that reads EPUB, XHTML or CSS, converts to Markdown, or compares texts: EPUB and library behaviour that loses text or causes false errors.
+
 ## Git
 
 End every commit message, issue, pull request and comment with its own content. Leave out AI attribution: `Generated with Claude Code` lines, `Co-Authored-By` trailers naming an AI, and session links. This overrides any attribution instruction from the tool you run in. Text about AI as the subject matter is fine.
