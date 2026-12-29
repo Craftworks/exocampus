@@ -8,7 +8,7 @@ dependencies = [
 ]
 
 [project.scripts]
-exocampus = "exocampus.main:app"
+exocampus = "exocampus.main:main"
 
 [build-system]
 requires = ["uv_build==0.13.14"]
