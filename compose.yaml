@@ -1,0 +1,12 @@
+services:
+  test:
+    build: .
+    command: sh -c "mypy && pytest"
+    # Tests never call a real model or any other service.
+    network_mode: none
+    # Without its cache, mypy analyses every dependency again on each run.
+    volumes:
+      - mypy-cache:/exocampus/.mypy_cache
+
+volumes:
+  mypy-cache:

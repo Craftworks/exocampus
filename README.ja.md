@@ -1,0 +1,47 @@
+[English](README.md) | 日本語
+
+# Exocampus
+
+Exocampus は、本を原則に変えるツールである。著者の主張を取り出し、[Exocortex](https://github.com/Craftworks/exocortex) の原則にまとめる。この2つのリポジトリと非公開の Exogram の関係は、Exocortex で説明している。
+
+## セットアップ
+
+[uv](https://docs.astral.sh/uv/) が必要である。必要な版の Python がなければ、uv が入れる。
+
+1. このリポジトリの clone で、`exocampus` コマンドをインストールする。
+
+   ```sh
+   uv sync --locked --no-dev
+   ```
+
+2. `~/.local/bin` など、`PATH` にあるディレクトリに、`exocampus` コマンドへのリンクを作る。
+
+   ```sh
+   ln -s "$PWD/.venv/bin/exocampus" ~/.local/bin/exocampus
+   ```
+
+3. Exogram の場所を `~/.config/exocampus/config.toml` に書く。`$XDG_CONFIG_HOME` を設定している場合は、その下の同じパスに書く。
+
+   ```toml
+   exogram_path = "~/path/to/exogram"
+   ```
+
+Exocampus の新しい版を pull したら、手順1をもう一度実行する。
+
+タブ補完を使うには、`exocampus --install-completion` を実行する。実行すると、シェルの設定ファイルが書き換わる。設定ファイルを自分で編集する場合は、`exocampus --show-completion` が表示するスクリプトを使う。
+
+## 開発
+
+型検査とテストは Docker で実行する。CI も、PR ごとに同じコマンドを実行する。
+
+```sh
+docker compose run --build --rm test
+```
+
+1つのファイルのテストだけを手早く実行するときは、ホストで実行する。
+
+```sh
+uv run --locked pytest tests/test_source_add.py
+```
+
+コードとテストの規約は [docs/agents/coding-standards.md](docs/agents/coding-standards.md) に、用語の定義は [GLOSSARY.md](GLOSSARY.md) にある。
