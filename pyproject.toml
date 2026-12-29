@@ -16,9 +16,10 @@ build-backend = "uv_build"
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "tests"]
 
 [dependency-groups]
 dev = [
     "mypy==2.5.0",
+    "pytest==9.2.0",
 ]

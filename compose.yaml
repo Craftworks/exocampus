@@ -1,0 +1,6 @@
+services:
+  test:
+    build: .
+    command: sh -c "mypy && pytest"
+    # Tests never call a real model or any other service.
+    network_mode: none
