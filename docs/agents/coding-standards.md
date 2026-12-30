@@ -15,7 +15,7 @@ tests/
 
 Dependencies point one way: `main` → `<noun>/command.py` → the other modules. Only `main` and `command.py` import typer, except that a module whose job is to talk to the curator on the screen may do so too. The modules that read, divide, convert, compare and store take and return plain values.
 
-The spec, issue #1, lists the modules of `source` with their public functions. Create a module in the ticket that first needs it.
+Create a module in the ticket that first needs it. The plan for a module that does not exist yet is in the parent spec of the ticket you are working on. Once a module exists, its signatures and docstrings are the source of truth.
 
 ## Adding a command
 
@@ -34,10 +34,10 @@ Commands are named noun first, then verb: `exocampus source add`.
 
 ## Tests
 
-- Test through the command, run as a subprocess with the `host` fixture, and check only what is visible from outside: files, exit status, stdout and stderr. The spec names the three modules that are also tested directly.
+- Test through the command, run as a subprocess with the `host` fixture, and check only what is visible from outside: files, exit status, stdout and stderr. Also test a module directly, through its public functions, only when it has behaviour that a test cannot trigger through the command, or when its input falls into many cases. Do not test helper functions directly.
 - Replace `claude` with a fake one placed first in `PATH`.
 - Build every test EPUB for the test, with an invented title and invented text. This repository is public, and the real sources are under copyright: their titles, file names and text stay out of code, tests, commits, issues and pull requests. Describe a real book by its structure, such as "a book without heading tags".
 
 ## Other projects' code
 
-Write all code in this repository from the spec. Code copied or ported from another project stays out, whatever its license. To use another project's code, add it as a library dependency.
+Write all code in this repository from your ticket and its parent spec. Code copied or ported from another project stays out, whatever its license. To use another project's code, add it as a library dependency.
