@@ -68,6 +68,8 @@ def _divide(body: etree._Element, starts: set[etree._Element]) -> list[etree._El
     A start can lie deep inside other elements. Each tree therefore gets its own
     copy of the elements that are open at its start.
     """
+    # `originals` holds the open elements of `body`, outermost first, and `copies`
+    # their copies in the last of `texts`. A start replaces all the copies.
     texts: list[etree._Element] = []
     originals: list[etree._Element] = []
     copies: list[etree._Element] = []

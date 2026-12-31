@@ -10,6 +10,8 @@ import yaml
 from conftest import Host
 from epub_builder import build_epub, nav_entry, ncx_entry
 
+ONE_CHAPTER = nav_entry("A", "../text/a.xhtml")
+
 
 @pytest.fixture
 def exogram(host: Host) -> Path:
@@ -115,7 +117,7 @@ def test_text_outside_the_table_of_contents_is_kept(host: Host, exogram: Path) -
             "a.xhtml": "<p>First.</p>",
             "back.xhtml": "<p>Printed nowhere.</p>",
         },
-        nav_entry("A", "../text/a.xhtml"),
+        ONE_CHAPTER,
     )
 
     assert files.keys() == {"000.md", "001.md", "source.yaml"}
@@ -155,6 +157,25 @@ def test_chapter_that_starts_inside_a_paragraph_is_cut_there(
     assert files["002.md"] == "**Two** begins.\n"
 
 
+def test_chapter_that_starts_inside_a_table_is_cut_there(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {
+            "a.xhtml": "<table><tr><td><p>The end.</p>"
+            '<h1 id="two">Two</h1><p>Begins.</p></td></tr></table>'
+        },
+        ONE_CHAPTER + nav_entry("Two", "../text/a.xhtml#two"),
+    )
+
+    assert "The end." in files["001.md"]
+    assert "Two" not in files["001.md"]
+    assert "Two" in files["002.md"]
+    assert "Begins." in files["002.md"]
+    assert "The end." not in files["002.md"]
+
+
 def test_encoded_number_sign_belongs_to_the_file_name(
     host: Host, exogram: Path
 ) -> None:
@@ -178,14 +199,19 @@ def test_encoded_number_sign_belongs_to_the_file_name(
         ("<p>He said <q>go</q>.</p>", "He said go.\n"),
         ("<p>1. Not a list</p>", "1\\. Not a list\n"),
         ("<h1>Paper<br/>Garden</h1>", "# Paper Garden\n"),
-        ("<p>one<br/>two</p>", "one\\\ntwo\n"),
+        ("<p>one<br/>two</p>", "one  \ntwo\n"),
+        ("<p>one<br/></p><p><br/></p><p>two</p>", "one\n\ntwo\n"),
+        ("<p><b><br/></b>x</p>", "x\n"),
+        ('<a href="b.xhtml"><h1>Paper</h1></a><p>x</p>', "# Paper\n\nx\n"),
+        ("<b><i><h2>Paper</h2></i></b>", "## Paper\n"),
+        ("<b><p>one</p><p>two</p></b>", "one\n\ntwo\n"),
         ("<h6>Deep</h6><p>紙の庭。</p>", "###### Deep\n\n紙の庭。\n"),
     ],
 )
 def test_text_is_neither_lost_nor_added(
     host: Host, exogram: Path, body: str, markdown: str
 ) -> None:
-    files = add_book(host, {"a.xhtml": body}, nav_entry("A", "../text/a.xhtml"))
+    files = add_book(host, {"a.xhtml": body}, ONE_CHAPTER)
 
     assert files["001.md"] == markdown
 
@@ -200,7 +226,7 @@ def test_file_in_utf_16_is_read(host: Host, exogram: Path) -> None:
     files = add_book(
         host,
         {"a.xhtml": document.encode("utf-16")},
-        nav_entry("A", "../text/a.xhtml"),
+        ONE_CHAPTER,
     )
 
     assert files["001.md"] == "紙\u00a0庭\n"
@@ -210,7 +236,7 @@ def test_language_stays_text_in_source_yaml(host: Host, exogram: Path) -> None:
     files = add_book(
         host,
         {"a.xhtml": "<p>Hei.</p>"},
-        nav_entry("A", "../text/a.xhtml"),
+        ONE_CHAPTER,
         language=" no ",
     )
 
@@ -247,9 +273,6 @@ def test_same_epub_gives_identical_output_in_two_exograms(tmp_path: Path) -> Non
         "texts/book/002.md",
         "texts/book/source.yaml",
     }
-
-
-ONE_CHAPTER = nav_entry("A", "../text/a.xhtml")
 
 
 @pytest.mark.parametrize(

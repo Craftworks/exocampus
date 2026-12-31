@@ -2,22 +2,24 @@
 
 from bs4 import BeautifulSoup, Tag
 from lxml import etree
-from markdownify import ATX, BACKSLASH, MarkdownConverter
+from markdownify import ATX, MarkdownConverter
 
 from exocampus.source.chapters import ChapterFile
+
+_BLOCK_TAGS = ["p", "h1", "h2", "h3", "h4", "h5", "h6"]
+_INLINE_TAGS = ["a", "b", "strong", "i", "em", "s", "del", "code", "kbd", "samp"]
 
 
 def convert_to_markdown(chapter_files: list[ChapterFile]) -> dict[str, str]:
     """Return the Markdown of each chapter file by file name, in the given order.
 
-    The Markdown is CommonMark and holds no text that the book does not contain.
+    Headings keep their level, and headings and paragraphs hold no text that the
+    book does not contain. Other structures get the default form of markdownify,
+    which can lose their meaning.
     """
-    converter = _Converter(
-        heading_style=ATX,
-        # Trailing spaces would be invisible in a diff, and editors remove them.
-        newline_style=BACKSLASH,
-        escape_misc=True,
-    )
+    # The default notation for a line break is two spaces. Keep it: a backslash at
+    # the end of a paragraph would be read as text.
+    converter = _Converter(heading_style=ATX, escape_misc=True)
     return {file.name: _convert(converter, file.text) for file in chapter_files}
 
 
@@ -29,4 +31,8 @@ class _Converter(MarkdownConverter):
 
 def _convert(converter: MarkdownConverter, text: etree._Element) -> str:
     soup = BeautifulSoup(etree.tostring(text, encoding="unicode"), "xml")
+    # Inline Markdown cannot span blocks: "**# Title**" is no longer a heading.
+    for inline in soup.find_all(_INLINE_TAGS):
+        if inline.find(_BLOCK_TAGS) is not None:
+            inline.unwrap()
     return converter.convert_soup(soup).strip("\n") + "\n"
