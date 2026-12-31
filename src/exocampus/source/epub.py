@@ -53,6 +53,15 @@ class Book:
     toc: list[TocEntry]
     body: etree._Element
 
+    @property
+    def toc_levels(self) -> int:
+        """The number of levels in the table of contents, at least 1."""
+        return _count_levels(self.toc)
+
+
+def _count_levels(entries: list[TocEntry]) -> int:
+    return max((1 + _count_levels(entry.children) for entry in entries), default=0)
+
 
 def read_epub(path: Path) -> Book:
     """Read the EPUB at `path`, whatever its size.

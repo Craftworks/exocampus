@@ -1,12 +1,27 @@
 """Divides the text of a book into chapter files."""
 
+from collections.abc import Iterator, Set
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from lxml import etree
 
-from exocampus.source.epub import XHTML, Book
+from exocampus.source.epub import XHTML, Book, TocEntry
 
-_LINE_TAGS = [f"{XHTML}{name}" for name in ("p", "h1", "h2", "h3", "h4", "h5", "h6")]
+_HEADING_TAGS = [f"{XHTML}h{level}" for level in range(1, 7)]
+_LINE_TAGS = [f"{XHTML}p", *_HEADING_TAGS]
+_BLOCK_TAGS = {
+    *_LINE_TAGS,
+    *(
+        XHTML + name
+        for name in (
+            "address article aside blockquote body caption center dd details div dl dt "
+            "fieldset figcaption figure footer form header hgroup hr li main nav ol "
+            "pre section summary table tbody td tfoot th thead tr ul"
+        ).split()
+    ),
+}
+_IMAGE_TAGS = [f"{XHTML}img", "{http://www.w3.org/2000/svg}svg"]
 
 
 @dataclass(frozen=True)
@@ -21,24 +36,75 @@ class ChapterFile:
     text: etree._Element
 
 
-def divide_book(book: Book) -> list[ChapterFile]:
-    """Divide the text into one file per place that the outermost entries point to.
+def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
+    """Divide the text into one file per place that the entries point to.
+
+    `chapter_level` is a level of the table of contents, where 1 is the outermost.
+    Each entry at that level starts a file. An entry above it starts one only when
+    it has text of its own, such as the introduction of a part. When it has only
+    images, they open the next file, or close the last one when none follows.
+    Entries below the level, and entries without a target, do not divide the text.
 
     The files are in reading order, and each runs to the start of the next one.
-    Together they hold the whole text of the book. Text before the first entry
-    is in `000.md`, which is left out when there is no such text. Entries below
-    the outermost level do not divide the text.
+    Together they hold the whole text of the book. Text before the first of them
+    is in `000.md`, which is left out when there is no such text.
+
+    In a book without any heading, the first block with text of each entry, at
+    whatever level, becomes a heading at the level of the entry. A block that
+    begins before the entry stays as it is, and so does preformatted text. An entry
+    that has only images before the next entry gets no heading.
     """
-    starts = {
-        _find_start(entry.target) for entry in book.toc if entry.target is not None
-    }
-    texts = _divide(book.body, starts)
-    first = 0 if "".join(texts[0].itertext()).strip() else 1
-    return [
-        ChapterFile(f"{number:03}.md", text)
-        for number, text in enumerate(texts)
-        if number >= first
+    # Where entries share a start, the chapter comes first and then the outermost.
+    entries = sorted(
+        ((level, _find_start(target)) for level, target in _list_targets(book.toc)),
+        key=lambda entry: (entry[0] != chapter_level, entry[0]),
+    )
+    levels: dict[etree._Element, int] = {}
+    for level, start in entries:
+        levels.setdefault(start, level)
+
+    copies = _divide(
+        book.body, {start for start, level in levels.items() if level <= chapter_level}
+    )
+    if next(book.body.iter(*_HEADING_TAGS), None) is None:
+        starts = {copies[start] for start in levels}
+        for start, level in levels.items():
+            _add_heading(copies[start], level, starts)
+
+    texts: list[etree._Element] = []
+    images: list[etree._Element] = []
+    for original, copy in copies.items():
+        file_level = levels.get(original)
+        if file_level is None or file_level > chapter_level:
+            continue
+        text = _get_root(copy)
+        if file_level == chapter_level or _has_text(text):
+            text[:0] = images
+            images = []
+            texts.append(text)
+        elif next(text.iter(*_IMAGE_TAGS), None) is not None:
+            images.extend(text)
+    before = copies[book.body]
+    (texts[-1] if texts else before).extend(images)
+
+    files = [ChapterFile("000.md", before)] if _has_text(before) else []
+    return files + [
+        ChapterFile(f"{number:03}.md", text) for number, text in enumerate(texts, 1)
     ]
+
+
+def _list_targets(
+    toc: list[TocEntry], level: int = 1
+) -> Iterator[tuple[int, etree._Element]]:
+    """Yield the level and the target of each entry that has a target."""
+    for entry in toc:
+        if entry.target is not None:
+            yield level, entry.target
+        yield from _list_targets(entry.children, level + 1)
+
+
+def _has_text(element: etree._Element) -> bool:
+    return bool("".join(element.itertext()).strip())
 
 
 def _find_start(target: etree._Element) -> etree._Element:
@@ -62,41 +128,141 @@ def _has_text_before(target: etree._Element, ancestor: etree._Element) -> bool:
     return False
 
 
-def _divide(body: etree._Element, starts: set[etree._Element]) -> list[etree._Element]:
+def _divide(
+    body: etree._Element, starts: Set[etree._Element]
+) -> dict[etree._Element, etree._Element]:
     """Copy `body` into one tree for what precedes the starts and one per start.
 
+    Return the copy of each element, in reading order. The copy of `body` is the
+    root of the first tree, and the copy of a start is in the tree of that start.
+
     A start can lie deep inside other elements. Each tree therefore gets its own
-    copy of the elements that are open at its start.
+    copy of the elements that are open at its start. For an element that is copied
+    several times, the first copy is returned.
     """
-    # `originals` holds the open elements of `body`, outermost first, and `copies`
-    # their copies in the last of `texts`. A start replaces all the copies.
-    texts: list[etree._Element] = []
+    copies: dict[etree._Element, etree._Element] = {}
+    # `originals` holds the open elements of `body`, outermost first, and `opened`
+    # their copies in the current tree. A start replaces all of `opened`.
     originals: list[etree._Element] = []
-    copies: list[etree._Element] = []
+    opened: list[etree._Element] = []
 
-    def start_text() -> None:
-        copies.clear()
-        for original in originals:
-            _open_copy(original, copies)
-        texts.append(copies[0])
-
-    def copy_children(original: etree._Element) -> None:
+    def copy_element(original: etree._Element) -> None:
+        if original in starts:
+            opened.clear()
+            for ancestor in originals:
+                _open_copy(ancestor, opened)
+        _open_copy(original, opened)
+        copies[original] = opened[-1]
+        _append_text(opened[-1], original.text)
         originals.append(original)
         for child in original:
-            if child in starts:
-                start_text()
-            _open_copy(child, copies)
-            _append_text(copies[-1], child.text)
-            copy_children(child)
-            copies.pop()
-            _append_text(copies[-1], child.tail)
+            copy_element(child)
+            opened.pop()
+            _append_text(opened[-1], child.tail)
         originals.pop()
 
-    originals.append(body)
-    start_text()
-    originals.pop()
-    copy_children(body)
-    return texts
+    copy_element(body)
+    return copies
+
+
+def _get_root(element: etree._Element) -> etree._Element:
+    return element.getroottree().getroot()
+
+
+def _add_heading(
+    start: etree._Element, level: int, starts: Set[etree._Element]
+) -> None:
+    """Make the first block with text of the entry at `start` a heading.
+
+    `starts` holds the starts of all entries. The block stays as it is when it
+    begins before the entry, is preformatted, or is a heading already.
+    """
+    found = _find_text(start, starts)
+    if found is None:
+        return
+    # A line is an unbroken run of inline content: the children of `block` from
+    # `first` to `end`, and the text before them.
+    block = found.element
+    first = 0
+    if found.is_tail:
+        block, first = _get_position(block)
+        first += 1
+    while block.tag not in _BLOCK_TAGS:
+        block, first = _get_position(block)
+    end = first
+    while first > 0 and block[first - 1].tag not in _BLOCK_TAGS:
+        first -= 1
+    while end < len(block) and block[end].tag not in _BLOCK_TAGS:
+        end += 1
+
+    # The line begins before the entry when its own first text is another one.
+    leading = (
+        _TextPlace(block[first - 1], True) if first > 0 else _TextPlace(block, False)
+    )
+    if (leading if leading.is_visible() else _find_text(block[first])) != found:
+        return
+
+    tag = _HEADING_TAGS[min(level, len(_HEADING_TAGS)) - 1]
+    if block.tag == f"{XHTML}p":
+        block.tag = tag
+    elif block.tag not in (f"{XHTML}pre", *_HEADING_TAGS):
+        # Other blocks have a meaning of their own, or hold further blocks.
+        heading = block.makeelement(tag, nsmap=block.nsmap)
+        if first > 0:
+            heading.text, block[first - 1].tail = block[first - 1].tail, None
+        else:
+            heading.text, block.text = block.text, None
+        heading.extend(block[first:end])
+        block.insert(first, heading)
+
+
+class _TextPlace(NamedTuple):
+    """A place that holds text: the `tail` of `element`, or else its `text`."""
+
+    element: etree._Element
+    is_tail: bool
+
+    def is_visible(self) -> bool:
+        text = self.element.tail if self.is_tail else self.element.text
+        return bool((text or "").strip())
+
+
+def _find_text(
+    start: etree._Element, starts: Set[etree._Element] = frozenset()
+) -> _TextPlace | None:
+    """Return the first place with visible text, from `start` to the end of its tree.
+
+    Once it has passed an image, the search ends at the next of `starts`: the
+    image is then all that the entry has. Without an image, entries share the text.
+    It reads no further than needed, because a book can have many entries.
+    """
+    has_image = False
+    node = start
+    while True:
+        for event, element in etree.iterwalk(node, events=("start", "end")):
+            if event == "start":
+                if has_image and element in starts:
+                    return None
+                has_image = has_image or element.tag in _IMAGE_TAGS
+            place = _TextPlace(element, event == "end")
+            if place.is_visible():
+                return place
+        while (following := node.getnext()) is None:
+            parent = node.getparent()
+            if parent is None:
+                return None
+            node = parent
+            place = _TextPlace(node, True)
+            if place.is_visible():
+                return place
+        node = following
+
+
+def _get_position(element: etree._Element) -> tuple[etree._Element, int]:
+    """Return the parent of `element`, which is not a root, and the index in it."""
+    parent = element.getparent()
+    assert parent is not None
+    return parent, parent.index(element)
 
 
 def _open_copy(original: etree._Element, copies: list[etree._Element]) -> None:

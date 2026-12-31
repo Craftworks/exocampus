@@ -11,6 +11,10 @@ from conftest import Host
 from epub_builder import build_epub, nav_entry, ncx_entry
 
 ONE_CHAPTER = nav_entry("A", "../text/a.xhtml")
+# Added to a book whose test is not about headings, so that the text of the other
+# chapters stays as it is.
+HEADING_BODY = "<h1>End</h1>"
+HEADING_ENTRY = nav_entry("End", "../text/end.xhtml")
 
 
 @pytest.mark.parametrize("kind", ["nav", "ncx"])
@@ -55,7 +59,11 @@ def test_book_is_written_as_one_file_per_chapter(
 
 
 def add_book(
-    host: Host, bodies: dict[str, str | bytes], nav: str, *, language: str = "en"
+    host: Host,
+    bodies: dict[str, str | bytes],
+    nav: str,
+    *options: str,
+    language: str = "en",
 ) -> dict[str, str]:
     """Add a book as `book` and return the text of each file written for it."""
     epub = build_epub(
@@ -64,7 +72,7 @@ def add_book(
         nav=nav,
         language=f"<dc:language>{language}</dc:language>",
     )
-    result = host.run("source", "add", str(epub), "--id", "book")
+    result = host.run("source", "add", str(epub), "--id", "book", *options)
     assert result.stderr == ""
     assert result.returncode == 0
     directory = host.home / "exogram" / "texts" / "book"
@@ -76,8 +84,14 @@ def add_book(
 def test_files_are_numbered_in_reading_order(host: Host, exogram: Path) -> None:
     files = add_book(
         host,
-        {"a.xhtml": "<p>First.</p>", "b.xhtml": "<p>Second.</p>"},
-        nav_entry("B", "../text/b.xhtml") + nav_entry("A", "../text/a.xhtml"),
+        {
+            "a.xhtml": "<p>First.</p>",
+            "b.xhtml": "<p>Second.</p>",
+            "end.xhtml": HEADING_BODY,
+        },
+        nav_entry("B", "../text/b.xhtml")
+        + nav_entry("A", "../text/a.xhtml")
+        + HEADING_ENTRY,
     )
 
     assert files["001.md"] == "First.\n"
@@ -105,7 +119,7 @@ def test_text_outside_the_table_of_contents_is_kept(host: Host, exogram: Path) -
         host,
         {
             "front.xhtml": "<p>For the moths.</p>",
-            "a.xhtml": "<p>First.</p>",
+            "a.xhtml": "<h1>First</h1>",
             "back.xhtml": "<p>Printed nowhere.</p>",
         },
         ONE_CHAPTER,
@@ -113,7 +127,7 @@ def test_text_outside_the_table_of_contents_is_kept(host: Host, exogram: Path) -
 
     assert files.keys() == {"000.md", "001.md", "source.yaml"}
     assert files["000.md"] == "For the moths.\n"
-    assert files["001.md"] == "First.\n\nPrinted nowhere.\n"
+    assert files["001.md"] == "# First\n\nPrinted nowhere.\n"
 
 
 def test_chapters_inside_one_file_are_separated(host: Host, exogram: Path) -> None:
@@ -140,8 +154,11 @@ def test_chapter_that_starts_inside_a_paragraph_is_cut_there(
 ) -> None:
     files = add_book(
         host,
-        {"a.xhtml": '<p>The end. <b id="two">Two</b> begins.</p>'},
-        nav_entry("One", "../text/a.xhtml") + nav_entry("Two", "../text/a.xhtml#two"),
+        {
+            "a.xhtml": '<p>The end. <b id="two">Two</b> begins.</p>',
+            "end.xhtml": HEADING_BODY,
+        },
+        ONE_CHAPTER + nav_entry("Two", "../text/a.xhtml#two") + HEADING_ENTRY,
     )
 
     assert files["001.md"] == "The end.\n"
@@ -167,17 +184,306 @@ def test_chapter_that_starts_inside_a_table_is_cut_there(
     assert "The end." not in files["002.md"]
 
 
+PARTS_BODIES: dict[str, str | bytes] = {
+    "front.xhtml": "<p>For the moths.</p>",
+    "part1.xhtml": "<h1>Part One</h1><p>On paper.</p>",
+    "a.xhtml": '<h2>Seeds</h2><p>Fold.</p><h3 id="soil">Soil</h3><p>Ink.</p>',
+    "note.xhtml": "<p>A note.</p>",
+    "part2.xhtml": '<h1>Part Two</h1><h2 id="b">Water</h2><p>Pour.</p>',
+}
+PARTS_NAV = nav_entry(
+    "Part One",
+    "../text/part1.xhtml",
+    nav_entry(
+        "Seeds", "../text/a.xhtml", nav_entry("Soil", "../text/a.xhtml#soil")
+    ),
+) + nav_entry(
+    "Part Two", "../text/part2.xhtml", nav_entry("Water", "../text/part2.xhtml#b")
+)
+
+
+@pytest.mark.parametrize(
+    ("toc_depth", "expected"),
+    [
+        (
+            1,
+            [
+                "For the moths.\n",
+                "# Part One\n\nOn paper.\n\n## Seeds\n\nFold.\n\n### Soil\n\nInk.\n\n"
+                "A note.\n",
+                "# Part Two\n\n## Water\n\nPour.\n",
+            ],
+        ),
+        (
+            2,
+            [
+                "For the moths.\n",
+                "# Part One\n\nOn paper.\n",
+                "## Seeds\n\nFold.\n\n### Soil\n\nInk.\n\nA note.\n",
+                "# Part Two\n",
+                "## Water\n\nPour.\n",
+            ],
+        ),
+        (
+            3,
+            [
+                "For the moths.\n",
+                "# Part One\n\nOn paper.\n",
+                "## Seeds\n\nFold.\n",
+                "### Soil\n\nInk.\n\nA note.\n",
+                "# Part Two\n",
+                "## Water\n\nPour.\n",
+            ],
+        ),
+    ],
+)
+def test_book_in_parts_is_divided_at_the_given_level(
+    host: Host, exogram: Path, toc_depth: int, expected: list[str]
+) -> None:
+    files = add_book(host, PARTS_BODIES, PARTS_NAV, "--toc-depth", str(toc_depth))
+
+    assert yaml.safe_load(files.pop("source.yaml"))["chapter_level"] == toc_depth
+    assert files == {f"{number:03}.md": text for number, text in enumerate(expected)}
+
+
+@pytest.mark.parametrize("target", ["a.xhtml", "a.xhtml#a"])
+def test_part_without_text_of_its_own_gets_no_file(
+    host: Host, exogram: Path, target: str
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": '<div><h1 id="a">Seeds</h1><p>Fold.</p></div>'},
+        nav_entry(
+            "Part", f"../text/{target}", nav_entry("Seeds", "../text/a.xhtml#a")
+        ),
+        "--toc-depth",
+        "2",
+    )
+
+    assert files.keys() == {"001.md", "source.yaml"}
+    assert files["001.md"] == "# Seeds\n\nFold.\n"
+
+
+def test_image_of_a_part_without_text_is_kept(host: Host, exogram: Path) -> None:
+    """It opens the next file, or closes the last one when none follows."""
+    files = add_book(
+        host,
+        {
+            "one.xhtml": '<p><img src="1.png" alt="Part One"/></p>',
+            "a.xhtml": "<h1>Seeds</h1>",
+            "two.xhtml": '<p><img src="2.png" alt="Part Two"/></p>',
+        },
+        nav_entry("One", "../text/one.xhtml", nav_entry("Seeds", "../text/a.xhtml"))
+        + nav_entry("Two", "../text/two.xhtml"),
+        "--toc-depth",
+        "2",
+    )
+
+    assert files.keys() == {"001.md", "source.yaml"}
+    assert files["001.md"] == (
+        "![Part One](1.png)\n\n# Seeds\n\n![Part Two](2.png)\n"
+    )
+
+
+def test_entry_with_only_an_image_leaves_the_next_entry_its_heading(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": '<p><img src="1.png" alt="One"/></p><p id="s">Soil</p><p>x</p>'},
+        nav_entry("One", "../text/a.xhtml", nav_entry("Soil", "../text/a.xhtml#s")),
+        "--toc-depth",
+        "1",
+    )
+
+    assert files["001.md"] == "![One](1.png)\n\n## Soil\n\nx\n"
+
+
+def test_ornament_before_the_title_does_not_take_the_heading(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": '<p><img src="1.png" alt=""/></p><p>Seeds</p><p>x</p>'},
+        ONE_CHAPTER,
+    )
+
+    assert files["001.md"] == "![](1.png)\n\n# Seeds\n\nx\n"
+
+
+def test_heading_inside_a_layout_table_loses_no_text(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {
+            "a.xhtml": "<p>One</p><table><tr><td>The end.<br/>"
+            '<p id="s">Two</p>Begins.</td></tr></table>'
+        },
+        ONE_CHAPTER + nav_entry("Two", "../text/a.xhtml#s"),
+    )
+
+    assert "The end." in files["001.md"]
+    for text in ["Two", "Begins."]:
+        assert text not in files["001.md"]
+        assert files["002.md"].count(text) == 1
+
+
+@pytest.mark.parametrize("toc_depth", ["-1", "0", "4"])
+def test_level_that_does_not_exist_is_refused(
+    host: Host, exogram: Path, toc_depth: str
+) -> None:
+    epub = build_epub(host.home / "b.epub", PARTS_BODIES, nav=PARTS_NAV)
+
+    result = host.run(
+        "source", "add", str(epub), "--id", "book", "--toc-depth", toc_depth
+    )
+
+    assert_refused(result, exogram)
+    assert f"no level {toc_depth}" in result.stderr
+    assert "--toc-depth" in result.stderr
+    assert "from 1 to 3" in result.stderr
+
+
+def test_level_below_the_only_one_is_refused(host: Host, exogram: Path) -> None:
+    epub = build_epub(host.home / "b.epub", {"a.xhtml": "<p>A.</p>"}, nav=ONE_CHAPTER)
+
+    result = host.run("source", "add", str(epub), "--id", "book", "--toc-depth", "2")
+
+    assert_refused(result, exogram)
+    assert "no level 2" in result.stderr
+    assert "leave it out" in result.stderr
+
+
+def test_book_without_headings_gets_them_from_the_table_of_contents(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {
+            "front.xhtml": "<p>For the moths.</p>",
+            "part.xhtml": "<p>\u00a0</p><p><b>Part One</b></p><p>On paper.</p>",
+            "a.xhtml": '<p id="a">Seeds</p><p>Fold.</p>'
+            '<a id="soil"></a><div>Soil</div><p>Ink.</p>',
+            "b.xhtml": "<p>Water</p><p>Pour.</p>",
+        },
+        nav_entry(
+            "Part One",
+            "../text/part.xhtml",
+            nav_entry(
+                "Seeds", "../text/a.xhtml#a", nav_entry("Soil", "../text/a.xhtml#soil")
+            )
+            + nav_entry("Water", "../text/b.xhtml"),
+        ),
+        "--toc-depth",
+        "2",
+    )
+
+    assert files["000.md"] == "For the moths.\n"
+    assert files["001.md"].strip() == "# **Part One**\n\nOn paper."
+    assert files["002.md"] == "## Seeds\n\nFold.\n\n### Soil\n\nInk.\n"
+    assert files["003.md"] == "## Water\n\nPour.\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            '<p>The end. <b id="s">Two</b> begins.</p><p>x</p>',
+            "The end. **Two** begins.\n\nx\n",
+            id="entry in the middle of a paragraph",
+        ),
+        pytest.param(
+            '<p>The end.<a id="s"></a></p><p>Two</p><p>x</p>',
+            "The end.\n\n## Two\n\nx\n",
+            id="anchor at the end of the paragraph before",
+        ),
+        pytest.param(
+            '<p>y</p><div id="s"><div><span>T</span>wo</div><p>x</p></div>',
+            "y\n\n## Two\n\nx\n",
+            id="nested block",
+        ),
+        pytest.param(
+            '<p>y</p><div id="s">Two<p>x</p></div>',
+            "y\n\n## Two\n\nx\n",
+            id="text directly before a block",
+        ),
+        pytest.param(
+            '<ul><li id="s">Two</li></ul><p>x</p>',
+            "* ## Two\n\nx\n",
+            id="list item",
+        ),
+        pytest.param(
+            '<pre id="s">a = 1</pre><p>x</p>',
+            "```\na = 1\n```\n\nx\n",
+            id="preformatted text",
+        ),
+    ],
+)
+def test_heading_of_an_entry_below_the_chapters(
+    host: Host, exogram: Path, body: str, expected: str
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": f"<p>One</p>{body}"},
+        nav_entry("One", "../text/a.xhtml", nav_entry("Two", "../text/a.xhtml#s")),
+        "--toc-depth",
+        "1",
+    )
+
+    assert files["001.md"] == f"# One\n\n{expected}"
+
+
+def test_chapter_cut_out_of_a_paragraph_gets_a_heading(
+    host: Host, exogram: Path
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": '<p>One</p><p>The end. <b id="two">Two</b></p><p>x</p>'},
+        ONE_CHAPTER + nav_entry("Two", "../text/a.xhtml#two"),
+    )
+
+    assert files["001.md"] == "# One\n\nThe end.\n"
+    assert files["002.md"] == "# **Two**\n\nx\n"
+
+
+@pytest.mark.parametrize("toc_depth", ["1", "2"])
+def test_block_shared_by_two_entries_is_the_heading_of_the_chapter(
+    host: Host, exogram: Path, toc_depth: str
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": "<p>Seeds</p><p>Fold.</p>"},
+        nav_entry("Outer", "../text/a.xhtml", nav_entry("Inner", "../text/a.xhtml")),
+        "--toc-depth",
+        toc_depth,
+    )
+
+    assert files["001.md"] == f"{'#' * int(toc_depth)} Seeds\n\nFold.\n"
+
+
+def test_book_with_a_heading_gets_no_others(host: Host, exogram: Path) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": "<p>One</p>", "b.xhtml": "<p>Two</p><h4>Real</h4>"},
+        ONE_CHAPTER + nav_entry("B", "../text/b.xhtml"),
+    )
+
+    assert files["001.md"] == "One\n"
+    assert files["002.md"] == "Two\n\n#### Real\n"
+
+
 def test_encoded_number_sign_belongs_to_the_file_name(
     host: Host, exogram: Path
 ) -> None:
     files = add_book(
         host,
-        {"a#1.xhtml": '<p>Before.</p><p id="s">After.</p>'},
+        {"a#1.xhtml": '<p>Before.</p><h1 id="s">After</h1>'},
         nav_entry("A", "../text/a%231.xhtml#s"),
     )
 
     assert files["000.md"] == "Before.\n"
-    assert files["001.md"] == "After.\n"
+    assert files["001.md"] == "# After\n"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +508,11 @@ def test_encoded_number_sign_belongs_to_the_file_name(
 def test_text_is_neither_lost_nor_added(
     host: Host, exogram: Path, body: str, markdown: str
 ) -> None:
-    files = add_book(host, {"a.xhtml": body}, ONE_CHAPTER)
+    files = add_book(
+        host,
+        {"a.xhtml": body, "end.xhtml": HEADING_BODY},
+        ONE_CHAPTER + HEADING_ENTRY,
+    )
 
     assert files["001.md"] == markdown
 
@@ -211,7 +521,7 @@ def test_file_in_utf_16_is_read(host: Host, exogram: Path) -> None:
     document = (
         '<?xml version="1.0" encoding="UTF-16"?>'
         '<html xmlns="http://www.w3.org/1999/xhtml"><head/>'
-        "<body><p>紙&nbsp;庭</p></body></html>"
+        "<body><h1>紙&nbsp;庭</h1></body></html>"
     )
 
     files = add_book(
@@ -220,7 +530,7 @@ def test_file_in_utf_16_is_read(host: Host, exogram: Path) -> None:
         ONE_CHAPTER,
     )
 
-    assert files["001.md"] == "紙\u00a0庭\n"
+    assert files["001.md"] == "# 紙\u00a0庭\n"
 
 
 def test_language_stays_text_in_source_yaml(host: Host, exogram: Path) -> None:
@@ -301,7 +611,7 @@ def test_exogram_that_cannot_be_written_is_named(host: Host, exogram: Path) -> N
 
 
 def test_id_in_use_leaves_the_existing_text(host: Host, exogram: Path) -> None:
-    add_book(host, {"a.xhtml": "<p>Old.</p>"}, ONE_CHAPTER)
+    add_book(host, {"a.xhtml": "<h1>Old</h1>"}, ONE_CHAPTER)
     directory = exogram / "texts" / "book"
     epub = build_epub(host.home / "b.epub", {"a.xhtml": "<p>New.</p>"}, nav=ONE_CHAPTER)
 
@@ -310,13 +620,13 @@ def test_id_in_use_leaves_the_existing_text(host: Host, exogram: Path) -> None:
     assert result.returncode == 1
     assert str(directory) in result.stderr
     assert "Traceback" not in result.stderr
-    assert (directory / "001.md").read_text(encoding="utf-8") == "Old.\n"
+    assert (directory / "001.md").read_text(encoding="utf-8") == "# Old\n"
 
 
 @pytest.mark.parametrize(
     ("book", "reason"),
     [
-        ({"nav": nav_entry("Part", "../text/a.xhtml", ONE_CHAPTER)}, "several levels"),
+        ({"nav": nav_entry("Part", "../text/a.xhtml", ONE_CHAPTER)}, "--toc-depth"),
         ({"nav": ""}, "no table of contents"),
         ({"nav": nav_entry("Lost", "../text/lost.xhtml")}, '"Lost"'),
         ({"nav": nav_entry("Lost", "../text/a.xhtml#lost")}, '"Lost"'),
