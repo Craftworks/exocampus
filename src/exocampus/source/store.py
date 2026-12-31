@@ -15,7 +15,7 @@ class SourceStore:
     """The sources in the Exogram at `exogram`, each in `texts/<source ID>/`.
 
     The copy of each EPUB is `sources/<source ID>.epub` in `data_directory`,
-    which need not exist yet.
+    which need not exist yet. Only one run at a time may save a source.
     """
 
     def __init__(self, exogram: Path, data_directory: Path) -> None:
@@ -28,16 +28,15 @@ class SourceStore:
         self,
         source_id: str,
         *,
-        epub: Path,
-        epub_sha256: str,
+        epub: bytes,
         language: str,
         chapter_level: int,
         markdown_files: dict[str, str],
     ) -> Path:
         """Write a new source, keep a copy of `epub`, and return its directory.
 
-        `source_id` must be valid. `epub_sha256` is the hexadecimal hash of
-        `epub`. `markdown_files` maps file names to contents.
+        `source_id` must be valid. `epub` is the content of the EPUB file.
+        `markdown_files` maps file names to contents.
         Raises `CuratorError` when the ID is in use, when a different EPUB is kept
         under it, and when something cannot be written. The source is then not in
         Exogram, but the copy of the EPUB may have been kept.
@@ -50,7 +49,7 @@ class SourceStore:
             )
         record = {
             "format_version": _FORMAT_VERSION,
-            "epub_sha256": epub_sha256,
+            "epub_sha256": hashlib.sha256(epub).hexdigest(),
             "language": language,
             "chapter_level": chapter_level,
         }
@@ -64,7 +63,7 @@ class SourceStore:
                 (self._staging / name).write_text(
                     content, encoding="utf-8", newline="\n"
                 )
-            self._keep_epub(source_id, epub, epub_sha256)
+            self._keep_epub(source_id, epub)
             self._texts.mkdir(exist_ok=True)
             self._staging.rename(directory)
         except OSError as error:
@@ -76,8 +75,8 @@ class SourceStore:
             shutil.rmtree(self._staging, ignore_errors=True)
         return directory
 
-    def _keep_epub(self, source_id: str, epub: Path, epub_sha256: str) -> None:
-        """Copy `epub`, unless the same EPUB is already kept under this ID."""
+    def _keep_epub(self, source_id: str, epub: bytes) -> None:
+        """Write the copy, unless the same EPUB is already kept under this ID."""
         kept = self._epubs / f"{source_id}.epub"
         # A copy cut short under the final name would pass for a different EPUB.
         partial = self._epubs / ".partial"
@@ -85,11 +84,11 @@ class SourceStore:
             self._epubs.mkdir(parents=True, exist_ok=True)
             try:
                 if not kept.exists():
-                    shutil.copyfile(epub, partial)
+                    partial.write_bytes(epub)
                     partial.replace(kept)
-                elif hashlib.sha256(kept.read_bytes()).hexdigest() != epub_sha256:
+                elif kept.read_bytes() != epub:
                     raise CuratorError(
-                        f"A different EPUB is already stored at {kept}\n"
+                        f"A different EPUB is already kept at {kept}\n"
                         "It may be the only copy, so nothing was changed. Give another "
                         "ID with --id, or move that file away."
                     )

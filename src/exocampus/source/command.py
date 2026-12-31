@@ -55,8 +55,7 @@ def add(
     markdown_files = convert_to_markdown(divide_book(book))
     directory = store.save(
         source_id,
-        epub=epub,
-        epub_sha256=book.sha256,
+        epub=book.epub,
         language=book.language,
         chapter_level=1,
         markdown_files=markdown_files,
