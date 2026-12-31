@@ -1,4 +1,4 @@
-"""The curator's configuration."""
+"""The curator's configuration, and where the tool keeps its files."""
 
 import os
 import tomllib
@@ -13,7 +13,7 @@ def load_config() -> Path:
     Raises `CuratorError`, which tells the curator what to write and where, when
     the location is not configured or cannot be used.
     """
-    config_file = _config_home() / "exocampus" / "config.toml"
+    config_file = _find_directory("XDG_CONFIG_HOME", ".config") / "config.toml"
     try:
         config = tomllib.loads(config_file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -44,7 +44,16 @@ def load_config() -> Path:
     return exogram
 
 
-def _config_home() -> Path:
+def find_data_directory() -> Path:
+    """Return where the tool keeps files that the curator needs outside Exogram.
+
+    The path is absolute. The directory may not exist yet.
+    """
+    return _find_directory("XDG_DATA_HOME", ".local/share")
+
+
+def _find_directory(variable: str, default: str) -> Path:
     """The XDG specification says to ignore a value that is empty or relative."""
-    configured = os.environ.get("XDG_CONFIG_HOME", "")
-    return Path(configured) if os.path.isabs(configured) else Path.home() / ".config"
+    configured = os.environ.get(variable, "")
+    base = Path(configured) if os.path.isabs(configured) else Path.home() / default
+    return base / "exocampus"

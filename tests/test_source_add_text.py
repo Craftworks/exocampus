@@ -13,15 +13,6 @@ from epub_builder import build_epub, nav_entry, ncx_entry
 ONE_CHAPTER = nav_entry("A", "../text/a.xhtml")
 
 
-@pytest.fixture
-def exogram(host: Host) -> Path:
-    """An empty Exogram that the host is configured to use."""
-    directory = host.home / "exogram"
-    directory.mkdir()
-    host.write_config(f'exogram_path = "{directory}"\n')
-    return directory
-
-
 @pytest.mark.parametrize("kind", ["nav", "ncx"])
 def test_book_is_written_as_one_file_per_chapter(
     host: Host, exogram: Path, kind: str

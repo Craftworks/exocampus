@@ -1,7 +1,6 @@
 """Reads an EPUB into a form that does not depend on how EPUBs are packaged."""
 
 import codecs
-import hashlib
 import io
 import posixpath
 import re
@@ -42,14 +41,14 @@ class TocEntry:
 class Book:
     """The content of an EPUB.
 
-    `sha256` is the hexadecimal hash of the EPUB file. `language` is the first
+    `epub` is the EPUB file itself, byte for byte. `language` is the first
     language that the EPUB states, as it is written there. `toc` holds the
     outermost entries, and at least one entry in it has a target. `body` is one
     XHTML `<body>` with the text in reading order: each child is a `<div>` with
     the content of one file. It holds no comments or processing instructions.
     """
 
-    sha256: str
+    epub: bytes
     language: str
     toc: list[TocEntry]
     body: etree._Element
@@ -74,7 +73,7 @@ def read_epub(path: Path) -> Book:
             f"{path} is not an EPUB: {error}\nGive the path of an EPUB file."
         ) from error
     with archive:
-        return _read_book(_Archive(path, archive), hashlib.sha256(data).hexdigest())
+        return _read_book(_Archive(path, archive), data)
 
 
 @dataclass(frozen=True)
@@ -128,7 +127,7 @@ def _replace_named_entity(match: re.Match[bytes]) -> bytes:
     return "".join(f"&#{ord(character)};" for character in html5[name]).encode("ascii")
 
 
-def _read_book(archive: _Archive, sha256: str) -> Book:
+def _read_book(archive: _Archive, epub: bytes) -> Book:
     rootfile = archive.parse("META-INF/container.xml").find(f".//{_CONTAINER}rootfile")
     package_name = rootfile.get("full-path") if rootfile is not None else None
     if package_name is None:
@@ -182,7 +181,7 @@ def _read_book(archive: _Archive, sha256: str) -> Book:
         links = read_links(archive.parse(name))
         toc = [_locate(archive, name, link, targets) for link in links]
         if any(_points_to_text(entry) for entry in toc):
-            return Book(sha256=sha256, language=language, toc=toc, body=body)
+            return Book(epub=epub, language=language, toc=toc, body=body)
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
     )
