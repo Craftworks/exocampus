@@ -55,3 +55,12 @@ class Host:
 def host(tmp_path: Path) -> Host:
     """A host on which nothing is configured yet."""
     return Host(home=tmp_path)
+
+
+@pytest.fixture
+def exogram(host: Host) -> Path:
+    """An empty Exogram that the host is configured to use."""
+    directory = host.home / "exogram"
+    directory.mkdir()
+    host.write_config(f'exogram_path = "{directory}"\n')
+    return directory

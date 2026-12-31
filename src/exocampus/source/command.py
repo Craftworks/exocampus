@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from exocampus.config import load_config
+from exocampus.config import find_data_directory, load_config
 from exocampus.errors import CuratorError
 from exocampus.source.chapters import divide_book
 from exocampus.source.epub import read_epub
@@ -33,8 +33,12 @@ def add(
         ),
     ] = None,
 ) -> None:
-    """Add a source to Exogram from an EPUB."""
-    store = SourceStore(load_config())
+    """Add a source to Exogram from an EPUB, and keep a copy of the EPUB.
+
+    The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
+    ~/.local/share. A failed run leaves Exogram as it was.
+    """
+    store = SourceStore(load_config(), find_data_directory())
     if source_id is None:
         raise CuratorError("The source has no ID.\nGive one with --id.")
     if not is_valid_source_id(source_id):
@@ -51,6 +55,7 @@ def add(
     markdown_files = convert_to_markdown(divide_book(book))
     directory = store.save(
         source_id,
+        epub=epub,
         epub_sha256=book.sha256,
         language=book.language,
         chapter_level=1,
