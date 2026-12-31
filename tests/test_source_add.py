@@ -2,6 +2,7 @@
 
 import pytest
 from conftest import Host
+from epub_builder import build_epub, nav_entry
 
 
 def test_missing_config_file_shows_what_to_write_and_where(host: Host) -> None:
@@ -63,20 +64,24 @@ def test_configured_exogram_that_does_not_exist_is_named(host: Host) -> None:
 
 
 @pytest.mark.parametrize("location", ["{home}/exogram", "~/exogram"])
-def test_configured_exogram_is_accepted_but_nothing_is_added_yet(
+def test_configured_exogram_is_accepted(
     host: Host, location: str
 ) -> None:
     exogram = host.home / "exogram"
     exogram.mkdir()
     host.write_config(f'exogram_path = "{location.format(home=host.home)}"\n')
 
-    result = host.run("source", "add", "book.epub")
+    epub = build_epub(
+        host.home / "book.epub",
+        {"a.xhtml": "<p>A.</p>"},
+        nav=nav_entry("A", "../text/a.xhtml"),
+    )
 
-    assert result.returncode == 1
-    assert result.stdout == ""
-    assert "not implemented" in result.stderr
-    assert "Traceback" not in result.stderr
-    assert list(exogram.iterdir()) == []
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert result.stderr == ""
+    assert result.returncode == 0
+    assert (exogram / "texts" / "book" / "001.md").exists()
 
 
 @pytest.mark.parametrize(

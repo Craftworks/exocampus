@@ -1,0 +1,263 @@
+"""Reads an EPUB into a form that does not depend on how EPUBs are packaged."""
+
+import codecs
+import hashlib
+import io
+import posixpath
+import re
+import zipfile
+import zlib
+from collections.abc import Iterator
+from dataclasses import dataclass
+from html.entities import html5
+from pathlib import Path
+from urllib.parse import unquote
+
+from lxml import etree
+
+from exocampus.errors import CuratorError
+
+XHTML = "{http://www.w3.org/1999/xhtml}"
+_CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
+_PACKAGE = "{http://www.idpf.org/2007/opf}"
+_DUBLIN_CORE = "{http://purl.org/dc/elements/1.1/}"
+_NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
+_EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
+
+
+@dataclass(frozen=True)
+class TocEntry:
+    """One table-of-contents entry.
+
+    `target` is the element of `Book.body` that the entry points to, or `None`
+    when the entry has no link.
+    """
+
+    title: str
+    target: etree._Element | None
+    children: list[TocEntry]
+
+
+@dataclass(frozen=True)
+class Book:
+    """The content of an EPUB.
+
+    `sha256` is the hexadecimal hash of the EPUB file. `language` is the first
+    language that the EPUB states, as it is written there. `toc` holds the
+    outermost entries, and at least one entry in it has a target. `body` is one
+    XHTML `<body>` with the text in reading order: each child is a `<div>` with
+    the content of one file. It holds no comments or processing instructions.
+    """
+
+    sha256: str
+    language: str
+    toc: list[TocEntry]
+    body: etree._Element
+
+
+def read_epub(path: Path) -> Book:
+    """Read the EPUB at `path`, whatever its size.
+
+    Raises `CuratorError` when the file cannot be read as an EPUB, or lacks
+    something that a `Book` needs.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise CuratorError(
+            f"The EPUB cannot be read: {error}\nCheck the path."
+        ) from error
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as error:
+        raise CuratorError(
+            f"{path} is not an EPUB: {error}\nGive the path of an EPUB file."
+        ) from error
+    with archive:
+        return _read_book(_Archive(path, archive), hashlib.sha256(data).hexdigest())
+
+
+@dataclass(frozen=True)
+class _Archive:
+    """The XML files inside an EPUB."""
+
+    path: Path
+    archive: zipfile.ZipFile
+
+    def parse(self, name: str) -> etree._Element:
+        """Return the root element of the XML file `name`."""
+        try:
+            return _parse_xml(self.archive.read(name))
+        except KeyError as error:
+            raise self.error(f"it has no file {name}") from error
+        # zipfile raises RuntimeError for a file with a password.
+        except (zipfile.BadZipFile, zlib.error, RuntimeError) as error:
+            raise self.error(f"{name} cannot be unpacked: {error}") from error
+        except (etree.XMLSyntaxError, UnicodeDecodeError) as error:
+            raise self.error(f"{name} is not valid XML: {error}") from error
+
+    def error(self, reason: str) -> CuratorError:
+        """Return the error for an EPUB that cannot be used because of `reason`."""
+        return CuratorError(
+            f"{self.path} cannot be added: {reason}.\n"
+            "Use another copy of the book, or correct the EPUB."
+        )
+
+
+# In CDATA and comments, an ampersand is an ordinary character.
+_ENTITY = re.compile(rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->|&(\w+;)", re.DOTALL)
+_XML_ENTITIES = {"amp;", "lt;", "gt;", "quot;", "apos;"}
+
+
+def _parse_xml(data: bytes) -> etree._Element:
+    encoding = None
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        data = data.decode("utf-16").encode("utf-8")
+        encoding = "utf-8"
+    parser = etree.XMLParser(
+        encoding=encoding, no_network=True, remove_comments=True, remove_pis=True
+    )
+    return etree.fromstring(_ENTITY.sub(_replace_named_entity, data), parser)
+
+
+def _replace_named_entity(match: re.Match[bytes]) -> bytes:
+    """XHTML allows the named entities of HTML, but the XML parser stops at them."""
+    name = (match[1] or b"").decode("ascii", "replace")
+    if name in _XML_ENTITIES or name not in html5:
+        return match[0]
+    return "".join(f"&#{ord(character)};" for character in html5[name]).encode("ascii")
+
+
+def _read_book(archive: _Archive, sha256: str) -> Book:
+    rootfile = archive.parse("META-INF/container.xml").find(f".//{_CONTAINER}rootfile")
+    package_name = rootfile.get("full-path") if rootfile is not None else None
+    if package_name is None:
+        raise archive.error("META-INF/container.xml names no package document")
+    package = archive.parse(package_name)
+
+    language = (package.findtext(f".//{_DUBLIN_CORE}language") or "").strip()
+    if not language:
+        raise archive.error("it does not state its language")
+
+    items = {
+        item.get("id"): item for item in package.iterfind(f".//{_PACKAGE}item")
+    }
+    names = {
+        item_id: _resolve(package_name, item.get("href", ""))[0]
+        for item_id, item in items.items()
+    }
+
+    body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
+    targets: dict[tuple[str, str], etree._Element] = {}
+    for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
+        item_id = itemref.get("idref")
+        if item_id not in names:
+            raise archive.error(f"its reading order names an unknown item {item_id}")
+        name = names[item_id]
+        document = archive.parse(name).find(f"{XHTML}body")
+        if document is None:
+            raise archive.error(f"{name} is in the reading order but has no text")
+        document.tag = f"{XHTML}div"
+        body.append(document)
+        targets[name, ""] = document
+        for element in document.iter():
+            anchors = [element.get("id")]
+            if element.tag == f"{XHTML}a":
+                anchors.append(element.get("name"))
+            for anchor in anchors:
+                if anchor:
+                    targets.setdefault((name, anchor), element)
+
+    # A book with both kinds has the NCX only for readers without EPUB 3.
+    tocs = [
+        (names[item_id], _read_nav)
+        for item_id, item in items.items()
+        if "nav" in item.get("properties", "").split()
+    ] + [
+        (names[item_id], _read_ncx)
+        for item_id, item in items.items()
+        if item.get("media-type") == "application/x-dtbncx+xml"
+    ]
+    for name, read_links in tocs:
+        links = read_links(archive.parse(name))
+        toc = [_locate(archive, name, link, targets) for link in links]
+        if any(_points_to_text(entry) for entry in toc):
+            return Book(sha256=sha256, language=language, toc=toc, body=body)
+    raise archive.error(
+        "it has no table of contents with an entry that points to its text"
+    )
+
+
+@dataclass(frozen=True)
+class _Link:
+    """A table-of-contents entry as written: `href` is not resolved yet."""
+
+    title: str
+    href: str | None
+    children: list[_Link]
+
+
+def _read_nav(document: etree._Element) -> list[_Link]:
+    for nav in document.iter(f"{XHTML}nav"):
+        if "toc" in nav.get(_EPUB_TYPE, "").split():
+            return list(_read_nav_list(nav))
+    return []
+
+
+def _read_nav_list(parent: etree._Element) -> Iterator[_Link]:
+    for item in parent.iterfind(f"{XHTML}ol/{XHTML}li"):
+        label = item.find(f"{XHTML}a")
+        href = label.get("href") if label is not None else None
+        if label is None:
+            label = item.find(f"{XHTML}span")
+        yield _Link(_read_title(label), href, list(_read_nav_list(item)))
+
+
+def _read_ncx(document: etree._Element) -> list[_Link]:
+    nav_map = document.find(f"{_NCX}navMap")
+    return list(_read_nav_points(nav_map)) if nav_map is not None else []
+
+
+def _read_nav_points(parent: etree._Element) -> Iterator[_Link]:
+    for point in parent.iterfind(f"{_NCX}navPoint"):
+        content = point.find(f"{_NCX}content")
+        yield _Link(
+            _read_title(point.find(f"{_NCX}navLabel/{_NCX}text")),
+            content.get("src") if content is not None else None,
+            list(_read_nav_points(point)),
+        )
+
+
+def _read_title(label: etree._Element | None) -> str:
+    return " ".join("".join(label.itertext()).split()) if label is not None else ""
+
+
+def _locate(
+    archive: _Archive,
+    toc_name: str,
+    link: _Link,
+    targets: dict[tuple[str, str], etree._Element],
+) -> TocEntry:
+    target = None
+    if link.href is not None:
+        target = targets.get(_resolve(toc_name, link.href))
+        if target is None:
+            raise archive.error(
+                f'the entry "{link.title}" of its table of contents points to '
+                f"{link.href}, which is not in its text"
+            )
+    children = [_locate(archive, toc_name, child, targets) for child in link.children]
+    return TocEntry(link.title, target, children)
+
+
+def _points_to_text(entry: TocEntry) -> bool:
+    return entry.target is not None or any(map(_points_to_text, entry.children))
+
+
+def _resolve(base: str, href: str) -> tuple[str, str]:
+    """Return the file name and the fragment of a link in the file `base`."""
+    # Decoding first would take an encoded "#" for the start of the fragment.
+    path, _, fragment = href.partition("#")
+    folder = posixpath.dirname(base)
+    name = posixpath.normpath(posixpath.join(folder, unquote(path))) if path else base
+    return name, unquote(fragment)
