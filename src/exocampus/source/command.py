@@ -46,7 +46,7 @@ def add(
     if any(entry.children for entry in book.toc):
         raise CuratorError(
             f"The table of contents of {epub} has several levels.\n"
-            "Only a book whose table of contents has one level can be added."
+            "Choose another book: only a table of contents with one level is supported."
         )
     markdown_files = convert_to_markdown(divide_book(book))
     directory = store.save(

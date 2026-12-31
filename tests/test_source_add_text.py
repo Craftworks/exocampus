@@ -296,6 +296,19 @@ def test_missing_id_is_named(host: Host, exogram: Path) -> None:
     assert "--id" in result.stderr
 
 
+def test_exogram_that_cannot_be_written_is_named(host: Host, exogram: Path) -> None:
+    # A file in place of the directory stops the writing for every user, root too.
+    (exogram / "texts").write_text("", encoding="utf-8")
+    epub = build_epub(host.home / "b.epub", {"a.xhtml": "<p>A.</p>"}, nav=ONE_CHAPTER)
+
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert result.returncode == 1
+    assert "cannot be written" in result.stderr
+    assert str(exogram / "texts" / "book") in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_id_in_use_leaves_the_existing_text(host: Host, exogram: Path) -> None:
     add_book(host, {"a.xhtml": "<p>Old.</p>"}, ONE_CHAPTER)
     directory = exogram / "texts" / "book"
