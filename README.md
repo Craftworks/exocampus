@@ -32,6 +32,12 @@ For tab completion, `exocampus --install-completion` edits the configuration of 
 
 ## Development
 
+Run this once per clone, so that a hook runs type checking and the tests on the host before every push, and stops the push when one of them fails. Git does not enable hooks from a repository by itself.
+
+```sh
+git config core.hooksPath .githooks
+```
+
 Run type checking and the tests in Docker, as CI does on every pull request:
 
 ```sh

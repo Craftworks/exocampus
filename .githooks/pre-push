@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stops a push when the type check or a test fails. It checks the working tree,
+# not the commits being pushed, so uncommitted changes affect the result.
+set -e
+
+# Git passes the refs being pushed on stdin. The checks must not read them or wait for input.
+exec </dev/null
+
+uv run --locked mypy
+uv run --locked pytest -q
