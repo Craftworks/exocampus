@@ -1,25 +1,29 @@
 """The entry point of the `exocampus` command."""
 
-import sys
+from typing import Any
 
 import typer
+from typer.core import TyperGroup
 
 from exocampus.errors import CuratorError
 from exocampus.source.command import app as source_app
 
-app = typer.Typer(no_args_is_help=True)
+
+class _CuratorErrorGroup(TyperGroup):
+    """Shows a `CuratorError` from any command on stderr, and exits with 1."""
+
+    def invoke(self, ctx: Any) -> Any:  # Typer does not export the type of `ctx`.
+        try:
+            return super().invoke(ctx)
+        except CuratorError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(1) from error
+
+
+app = typer.Typer(cls=_CuratorErrorGroup, no_args_is_help=True)
 app.add_typer(source_app, name="source")
 
 
 @app.callback()
 def exocampus() -> None:
     """Extract claims from sources and form them into principles."""
-
-
-def main() -> None:
-    """Run the command, and exit with 1 after showing an error for the curator."""
-    try:
-        app()
-    except CuratorError as error:
-        typer.echo(f"Error: {error}", err=True)
-        sys.exit(1)

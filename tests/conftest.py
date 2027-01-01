@@ -7,8 +7,12 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from typer.testing import CliRunner
+
+from exocampus.main import app
 
 EXOCAMPUS = Path(sys.executable).with_name("exocampus")
 
@@ -36,13 +40,25 @@ class Host:
     def run(
         self, *arguments: str, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        """Run the installed command without a terminal and capture its output.
+        """Run the command in the test process, without a terminal or any input.
 
         `env` replaces the XDG variables. `HOME` is always the temporary home.
+        An exception that the command does not handle is a bug, and is raised here.
+        """
+        with mock.patch.dict(os.environ, self._environment(env), clear=True):
+            result = CliRunner().invoke(app, arguments, catch_exceptions=False)
+        return subprocess.CompletedProcess(
+            arguments, result.exit_code, result.stdout, result.stderr
+        )
+
+    def run_installed(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        """Run the installed command as `run` does, but in a process of its own.
+
+        It is much slower, so use it only to check the process itself.
         """
         return subprocess.run(
             [EXOCAMPUS, *arguments],
-            env={"HOME": str(self.home), **(self._xdg if env is None else env)},
+            env=self._environment(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -63,7 +79,7 @@ class Host:
             with subprocess.Popen(
                 [EXOCAMPUS, *arguments],
                 # A dumb terminal gets no colours, which would be in the way here.
-                env={"HOME": str(self.home), "TERM": "dumb", **self._xdg},
+                env={**self._environment(), "TERM": "dumb"},
                 stdin=command_side,
                 stdout=subprocess.PIPE,
                 stderr=command_side,
@@ -87,12 +103,14 @@ class Host:
             shown.decode().replace("\r\n", "\n"),
         )
 
-    @property
-    def _xdg(self) -> dict[str, str]:
-        return {
-            "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
-            "XDG_DATA_HOME": str(self.home / "xdg-data"),
-        }
+    def _environment(self, xdg: dict[str, str] | None = None) -> dict[str, str]:
+        """Return all variables that the command sees. `xdg` replaces the XDG ones."""
+        if xdg is None:
+            xdg = {
+                "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
+                "XDG_DATA_HOME": str(self.home / "xdg-data"),
+            }
+        return {"HOME": str(self.home), **xdg}
 
 
 def list_files(directory: Path) -> dict[str, bytes]:
