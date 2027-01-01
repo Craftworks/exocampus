@@ -1,5 +1,6 @@
 """Tests of how `source add` lets a model infer the chapter level."""
 
+import os
 import time
 from pathlib import Path
 
@@ -56,6 +57,66 @@ def test_curator_can_change_the_inferred_level(host: Host, exogram: Path) -> Non
     assert "Chapter level:  3\n" in result.stderr
     assert read_record(exogram, "book")["chapter_level"] == 3
     assert len(host.read_claude_calls()) == 1
+
+
+def test_model_works_while_the_curator_settles_the_id(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_book_in_parts(host.home / "given.epub")
+    host.install_claude("2")
+
+    result = host.run_in_terminal(
+        "source",
+        "add",
+        str(epub),
+        typed="book\n\n",
+        before_typing=host.wait_for_claude_call,
+    )
+
+    assert result.returncode == 0
+    assert read_record(exogram, "book")["chapter_level"] == 2
+    assert len(host.read_claude_calls()) == 1
+
+
+def test_failure_of_the_model_is_shown_after_the_id_is_settled(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_book_in_parts(host.home / "given.epub")
+    host.install_claude("Not logged in", status=1)
+
+    result = host.run_in_terminal(
+        "source",
+        "add",
+        str(epub),
+        typed="book\n2\n\n",
+        before_typing=host.wait_for_claude_call,
+    )
+
+    assert result.returncode == 0
+    before, _ = result.stderr.split("claude failed: Not logged in")
+    assert "> book\n" in before
+    assert read_record(exogram, "book")["chapter_level"] == 2
+
+
+def test_cancelling_at_the_id_does_not_wait_for_the_model(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_book_in_parts(host.home / "given.epub")
+    host.install_claude("2", seconds=20)
+    calls = []
+
+    result = host.run_in_terminal(
+        "source",
+        "add",
+        str(epub),
+        typed="q\n",
+        before_typing=lambda: calls.append(host.wait_for_claude_call()),
+    )
+
+    assert result.returncode == 1
+    assert list(exogram.iterdir()) == []
+    with pytest.raises(ProcessLookupError):
+        os.kill(calls[0]["process_id"], 0)
 
 
 def test_enter_typed_while_waiting_does_not_accept_the_files(
@@ -136,8 +197,11 @@ def test_model_that_does_not_respond_is_given_up(
     monkeypatch.setattr(chapter_level, "TIME_LIMIT", 1)
     start = time.monotonic()
 
-    with pytest.raises(chapter_level.InferenceError, match="no answer within 1 s"):
-        chapter_level.infer_chapter_level(book.toc)
+    with (
+        chapter_level.ChapterLevelInference(book.toc) as inference,
+        pytest.raises(chapter_level.InferenceError, match="no answer within 1 s"),
+    ):
+        inference.wait()
 
     assert time.monotonic() - start < 10
 

@@ -7,6 +7,8 @@ import re
 import select
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -24,8 +26,8 @@ EXOCAMPUS = Path(sys.executable).with_name("exocampus")
 PROMPT = re.compile(rb"(^|\n)(>|Chapter level \(1-\d+\):) \Z")
 
 FAKE_CLAUDE = """#!{python}
-import json, sys, time
-call = {{"arguments": sys.argv[1:], "input": sys.stdin.buffer.read().decode()}}
+import json, os, sys, time
+call = {{"process_id": os.getpid(), "arguments": sys.argv[1:], "input": sys.stdin.buffer.read().decode()}}
 with open({calls!r}, "a") as calls:
     print(json.dumps(call), file=calls)
 time.sleep({seconds})
@@ -35,8 +37,9 @@ sys.exit({status})
 
 
 class ClaudeCall(TypedDict):
-    """What a fake `claude` was given: its arguments and its whole stdin."""
+    """A run of a fake `claude`: its arguments and its whole stdin."""
 
+    process_id: int
     arguments: list[str]
     input: str
 
@@ -92,6 +95,14 @@ class Host:
         lines = self._claude_calls.read_text(encoding="utf-8").splitlines()
         return [json.loads(line) for line in lines]
 
+    def wait_for_claude_call(self) -> ClaudeCall:
+        """Return the first call of the fake `claude`, which must come soon."""
+        deadline = time.monotonic() + 10
+        while not (calls := self.read_claude_calls()):
+            assert time.monotonic() < deadline, "claude was not called"
+            time.sleep(0.01)
+        return calls[0]
+
     @property
     def _claude_calls(self) -> Path:
         return self.home / "claude-calls.jsonl"
@@ -127,11 +138,16 @@ class Host:
         )
 
     def run_in_terminal(
-        self, *arguments: str, typed: str, typed_while_waiting: str = ""
+        self,
+        *arguments: str,
+        typed: str,
+        typed_while_waiting: str = "",
+        before_typing: Callable[[], object] = lambda: None,
     ) -> subprocess.CompletedProcess[str]:
         """Run the installed command in a terminal in which the curator types `typed`.
 
-        Each line of it is typed when the command asks for input.
+        Each line of it is typed when the command asks for input, after a call of
+        `before_typing`.
         `typed_while_waiting` is typed when the command starts to wait for the model.
         `stderr` of the result is what the terminal shows, including what is typed.
         `stdout` goes to a pipe instead, so that a test can tell the two apart.
@@ -154,8 +170,13 @@ class Host:
                 while part := _read_terminal(terminal):
                     shown += part
                     if lines and PROMPT.search(shown):
+                        try:
+                            before_typing()
+                        except BaseException:
+                            process.kill()  # Or leaving the block waits for it.
+                            raise
                         os.write(terminal, lines.pop(0).encode())
-                    elif typed_while_waiting and b"Asking " in shown:
+                    elif typed_while_waiting and b"Waiting for " in shown:
                         os.write(terminal, typed_while_waiting.encode())
                         typed_while_waiting = ""
                 if process.poll() is None and not _ends_soon(process):
