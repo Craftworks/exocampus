@@ -7,6 +7,7 @@ import typer
 
 from exocampus.config import find_data_directory, load_config
 from exocampus.errors import CuratorError
+from exocampus.source.approval import ask_for_approval, can_ask
 from exocampus.source.chapters import divide_book
 from exocampus.source.epub import Book, read_epub
 from exocampus.source.markdown_conversion import convert_to_markdown
@@ -45,18 +46,36 @@ def add(
 
     The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
     ~/.local/share. A failed run leaves Exogram as it was.
+
+    Without --id, or without --toc-depth for a table of contents with several
+    levels, the command shows what it will write and asks for your approval.
     """
     store = SourceStore(load_config(), find_data_directory())
-    if source_id is None:
-        raise CuratorError("The source has no ID.\nGive one with --id.")
-    if not is_valid_source_id(source_id):
+    if source_id is not None and not is_valid_source_id(source_id):
         raise CuratorError(
             f"{source_id!r} is not a source ID.\n"
             "Use only lowercase ASCII letters, digits and hyphens in --id."
         )
     book = read_epub(epub)
-    chapter_level = _choose_chapter_level(epub, book, toc_depth)
-    markdown_files = convert_to_markdown(divide_book(book, chapter_level))
+    if source_id is not None:
+        store.check_id_is_free(source_id, book.epub)
+    chapter_level = _settle_chapter_level(epub, book, toc_depth)
+    if source_id is None or chapter_level is None:
+        added = store.find_by_epub(book.epub)
+        if added is not None:
+            raise CuratorError(
+                f"{epub} is already added as {added.name}: {added} exists.\n"
+                "Nothing was changed. To write its text again, delete that directory "
+                f"and give --id {added.name}."
+            )
+        if not can_ask():
+            raise _describe_missing_options(epub, book, source_id, chapter_level)
+        source_id, chapter_level, chapter_files = ask_for_approval(
+            epub, book, source_id, chapter_level, store
+        )
+    else:
+        chapter_files = divide_book(book, chapter_level)
+    markdown_files = convert_to_markdown(chapter_files)
     directory = store.save(
         source_id,
         epub=book.epub,
@@ -67,16 +86,33 @@ def add(
     typer.echo(f"Wrote {len(markdown_files)} chapter files to {directory}")
 
 
-def _choose_chapter_level(epub: Path, book: Book, toc_depth: int | None) -> int:
-    """Return the level that the curator gave, or the only one that there is."""
-    levels = book.toc_levels
-    if toc_depth is None and levels == 1:
-        return 1
-    if toc_depth is not None and 1 <= toc_depth <= levels:
+def _settle_chapter_level(
+    epub: Path, book: Book, toc_depth: int | None
+) -> int | None:
+    """Return the given level or the only one, or `None` when there is a choice."""
+    levels = len(book.toc_level_sizes)
+    if toc_depth is None:
+        return 1 if levels == 1 else None
+    if 1 <= toc_depth <= levels:
         return toc_depth
-    problem = "several levels" if toc_depth is None else f"no level {toc_depth}"
     choice = f"from 1 to {levels}" if levels > 1 else "as 1, or leave it out"
     raise CuratorError(
-        f"The table of contents of {epub} has {problem}.\n"
+        f"The table of contents of {epub} has no level {toc_depth}.\n"
         f"Give the level of the chapters with --toc-depth, {choice}."
     )
+
+
+def _describe_missing_options(
+    epub: Path, book: Book, source_id: str | None, chapter_level: int | None
+) -> CuratorError:
+    """Return the error for a run that lacks options and cannot ask for them."""
+    lines = []
+    if source_id is None:
+        lines.append("The source has no ID. Give one with --id.")
+    if chapter_level is None:
+        lines.append(
+            f"The table of contents of {epub} has several levels. Give the level of "
+            f"the chapters with --toc-depth, from 1 to {len(book.toc_level_sizes)}."
+        )
+    lines.append("Or run the command in a terminal, where it can ask you.")
+    return CuratorError("\n".join(lines))

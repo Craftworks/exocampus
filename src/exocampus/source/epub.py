@@ -16,6 +16,7 @@ from urllib.parse import unquote
 from lxml import etree
 
 from exocampus.errors import CuratorError
+from exocampus.source.book_title import BookTitle, divide_title
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
@@ -42,26 +43,34 @@ class TocEntry:
 class Book:
     """The content of an EPUB.
 
-    `epub` is the EPUB file itself, byte for byte. `language` is the first
-    language that the EPUB states, as it is written there. `toc` holds the
-    outermost entries, and at least one entry in it has a target. `body` is one
-    XHTML `<body>` with the text in reading order: each child is a `<div>` with
-    the content of one file. It holds no comments or processing instructions.
+    `epub` is the EPUB file itself, byte for byte. `title` is the first title that
+    the EPUB states. `isbn` is the first ISBN in its metadata, without hyphens, and
+    empty when there is none. `language` is the first language that the EPUB states,
+    as it is written there. `toc` holds the outermost entries, and at least one entry
+    in it has a target. `body` is one XHTML `<body>` with the text in reading order:
+    each child is a `<div>` with the content of one file. It holds no comments or
+    processing instructions.
     """
 
     epub: bytes
+    title: BookTitle
+    isbn: str
     language: str
     toc: list[TocEntry]
     body: etree._Element
 
     @property
-    def toc_levels(self) -> int:
-        """The number of levels in the table of contents, at least 1."""
-        return _count_levels(self.toc)
+    def toc_level_sizes(self) -> list[int]:
+        """The number of entries at each level of the table of contents.
 
-
-def _count_levels(entries: list[TocEntry]) -> int:
-    return max((1 + _count_levels(entry.children) for entry in entries), default=0)
+        The outermost level comes first. There is at least one level.
+        """
+        sizes = []
+        entries = self.toc
+        while entries:
+            sizes.append(len(entries))
+            entries = [child for entry in entries for child in entry.children]
+        return sizes
 
 
 def read_epub(path: Path) -> Book:
@@ -148,6 +157,8 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
     if not language:
         raise archive.error("it does not state its language")
 
+    title = _read_title(package.find(f".//{_DUBLIN_CORE}title"))
+
     items = {
         item.get("id"): item for item in package.iterfind(f".//{_PACKAGE}item")
     }
@@ -194,10 +205,37 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         links = read_links(archive.parse(name))
         toc = [_locate(archive, name, link, targets) for link in links]
         if any(_points_to_text(entry) for entry in toc):
-            return Book(epub=epub, language=language, toc=toc, body=body)
+            return Book(
+                epub=epub,
+                title=divide_title(title, body),
+                isbn=_read_isbn(package),
+                language=language,
+                toc=toc,
+                body=body,
+            )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
     )
+
+
+def _read_isbn(package: etree._Element) -> str:
+    """Return the first identifier that is an ISBN, or an empty text."""
+    for identifier in package.iterfind(f".//{_DUBLIN_CORE}identifier"):
+        text = re.sub(r"[\s-]", "", identifier.text or "").upper()
+        isbn = re.sub(r"^(URN:)?(ISBN:?)?", "", text)
+        if _is_isbn(isbn):
+            return isbn
+    return ""
+
+
+def _is_isbn(text: str) -> bool:
+    """Tell whether the check digit is right: other numbers have 10 digits too."""
+    if re.fullmatch(r"97[89][0-9]{10}", text):
+        return sum(int(c) * (1, 3)[i % 2] for i, c in enumerate(text)) % 10 == 0
+    if re.fullmatch(r"[0-9]{9}[0-9X]", text):
+        digits = [10 if c == "X" else int(c) for c in text]
+        return sum(d * (10 - i) for i, d in enumerate(digits)) % 11 == 0
+    return False
 
 
 @dataclass(frozen=True)
