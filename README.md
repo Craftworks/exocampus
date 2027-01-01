@@ -50,4 +50,12 @@ To run the tests in one file quickly, use the host:
 uv run --locked pytest tests/test_source_add.py
 ```
 
+To try a command without touching your real Exogram, run it through `scripts/sandbox`. It uses a separate Exogram and data directory in your temporary directory:
+
+```sh
+scripts/sandbox source add path/to/book.epub
+```
+
+Every run uses the same sandbox and prints its location. To start over, delete that directory.
+
 The conventions for code and tests are in [docs/agents/coding-standards.md](docs/agents/coding-standards.md), and the terms in [GLOSSARY.md](GLOSSARY.md).

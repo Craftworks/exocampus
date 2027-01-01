@@ -10,6 +10,7 @@ src/exocampus/
 │   └── *.py       the modules the commands use
 ├── config.py
 └── errors.py
+scripts/           commands used only in development
 tests/
 ```
 

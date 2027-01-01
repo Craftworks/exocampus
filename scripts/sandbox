@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs the `exocampus` of this clone with an Exogram and a data directory of its
+# own, so that trying a command leaves the real ones alone. All arguments are
+# passed on, and the exit status is that of `exocampus`.
+#
+# Every run uses the same directory, which stderr shows. Delete it to start over.
+set -eu
+
+clone=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+command=$clone/.venv/bin/exocampus
+if [ ! -x "$command" ]; then
+    echo "Error: There is no command at $command" >&2
+    echo "Run uv sync in $clone" >&2
+    exit 1
+fi
+
+# Outside the clone, because the output holds the text of real books. The user ID
+# keeps users apart where they share /tmp, and the mode keeps others from reading.
+sandbox=${TMPDIR:-/tmp}
+sandbox=${sandbox%/}/exocampus-sandbox-$(id -u)
+case $sandbox in
+/*) ;;
+*)
+    # It would be another sandbox in every directory, and could be in the clone.
+    echo "Error: TMPDIR is not an absolute path: $TMPDIR" >&2
+    echo "Correct it, or unset it to use /tmp" >&2
+    exit 1
+    ;;
+esac
+mkdir -p -- "$sandbox"
+# In a shared /tmp, someone else can have created it first.
+if [ -L "$sandbox" ] || [ ! -O "$sandbox" ]; then
+    echo "Error: $sandbox is a link or belongs to another user" >&2
+    echo "Remove it, or set TMPDIR to a directory of your own" >&2
+    exit 1
+fi
+chmod 700 "$sandbox"
+
+export XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data"
+mkdir -p -- "$sandbox/exogram" "$XDG_CONFIG_HOME/exocampus"
+printf 'exogram_path = "%s"\n' "$sandbox/exogram" >"$XDG_CONFIG_HOME/exocampus/config.toml"
+
+echo "Sandbox: $sandbox" >&2
+exec "$command" "$@"
