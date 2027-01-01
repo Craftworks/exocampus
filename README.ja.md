@@ -50,4 +50,12 @@ docker compose run --build --rm test
 uv run --locked pytest tests/test_source_add.py
 ```
 
+実際の Exogram に触れずにコマンドを試すには、`scripts/sandbox` を通して実行する。代わりに、一時ディレクトリに作った試用の Exogram とデータディレクトリが使われる。
+
+```sh
+scripts/sandbox source add path/to/book.epub
+```
+
+サンドボックスは毎回同じもので、その場所は実行のたびに表示される。最初からやり直すには、そのディレクトリを削除する。
+
 コードとテストの規約は [docs/agents/coding-standards.md](docs/agents/coding-standards.md) に、用語の定義は [GLOSSARY.md](GLOSSARY.md) にある。

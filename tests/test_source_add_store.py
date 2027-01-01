@@ -4,14 +4,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Host
-from epub_builder import build_epub, nav_entry
-
-
-def build_book(path: Path, text: str = "Fold the paper.") -> Path:
-    """Write an EPUB with one chapter that holds `text`, and return its path."""
-    return build_epub(
-        path, {"a.xhtml": f"<p>{text}</p>"}, nav=nav_entry("A", "../text/a.xhtml")
-    )
+from epub_builder import build_book
 
 
 @pytest.mark.parametrize(

@@ -124,3 +124,10 @@ def build_epub(
                 body if isinstance(body, bytes) else DOCUMENT.format(body=body),
             )
     return path
+
+
+def build_book(path: Path, text: str = "Fold the paper.") -> Path:
+    """Write an EPUB with one chapter that holds `text`, and return its path."""
+    return build_epub(
+        path, {"a.xhtml": f"<p>{text}</p>"}, nav=nav_entry("A", "../text/a.xhtml")
+    )
