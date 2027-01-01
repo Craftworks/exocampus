@@ -1,6 +1,6 @@
 """Divides the text of a book into chapter files."""
 
-from collections.abc import Iterator, Set
+from collections.abc import Iterable, Iterator, Set
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -10,6 +10,10 @@ from exocampus.source.epub import Book, TocEntry
 from exocampus.source.xhtml import BLOCK_TAGS, HEADING_TAGS, XHTML
 
 _LINE_TAGS = [f"{XHTML}p", *HEADING_TAGS]
+_TABLE = f"{XHTML}table"
+_ROW = f"{XHTML}tr"
+_SECTION_TAGS = [XHTML + name for name in ("caption", "thead", "tbody", "tfoot")]
+_CELL_TAGS = [f"{XHTML}td", f"{XHTML}th"]
 _IMAGE_TAGS = [f"{XHTML}img", "{http://www.w3.org/2000/svg}svg"]
 
 
@@ -41,10 +45,16 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
     Together they hold the whole text of the book. Text before the first of them
     is in `000.md`, which is left out when there is no such text.
 
+    A table with a single cell, or with a heading in a cell, is there for layout: the
+    table and its parts become `<div>` elements. In a book without any heading, a
+    table in which an entry starts is one as well. The whole table decides, so the
+    parts of a divided table are all treated alike.
+
     In a book without any heading, the first block with text of each entry, at
     whatever level, becomes a heading at the level of the entry. A block that
-    begins before the entry stays as it is, and so does preformatted text. An entry
-    that has only images before the next entry gets no heading.
+    begins before the entry stays as it is, and so do preformatted text and a table
+    that is not for layout. An entry that has only images before the next entry gets
+    no heading.
     """
     # Where entries share a start, the chapter comes first and then the outermost.
     entries = sorted(
@@ -60,10 +70,13 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
         levels.setdefault(start, level)
         titles.setdefault(start, title)
 
+    headings = list(book.body.iter(*HEADING_TAGS))
     copies = _divide(
-        book.body, {start for start, level in levels.items() if level <= chapter_level}
+        book.body,
+        {start for start, level in levels.items() if level <= chapter_level},
+        _find_layout_parts(book.body, headings or levels),
     )
-    if next(book.body.iter(*HEADING_TAGS), None) is None:
+    if not headings:
         starts = {copies[start] for start in levels}
         for start, level in levels.items():
             _add_heading(copies[start], level, starts)
@@ -126,8 +139,38 @@ def _has_text_before(target: etree._Element, ancestor: etree._Element) -> bool:
     return False
 
 
+def _find_layout_parts(
+    body: etree._Element, headings: Iterable[etree._Element]
+) -> set[etree._Element]:
+    """Return the tables that are there for layout, and their rows, cells and so on.
+
+    `headings` holds the headings, or the elements that are going to be headings.
+    """
+    tables = set()
+    for heading in headings:
+        is_in_row = False
+        for element in [heading, *heading.iterancestors()]:
+            if element.tag in (_ROW, *_CELL_TAGS):
+                is_in_row = True
+            elif element.tag == _TABLE:
+                if is_in_row:
+                    tables.add(element)
+                is_in_row = False
+    parts: set[etree._Element] = set()
+    for table in body.iter(_TABLE):
+        # Not `iter`, which would also find the cells of a table inside this one.
+        sections = [table, *table.iterchildren(*_SECTION_TAGS)]
+        rows = [row for section in sections for row in section.iterchildren(_ROW)]
+        cells = [cell for row in rows for cell in row.iterchildren(*_CELL_TAGS)]
+        if table in tables or len(cells) <= 1:
+            parts.update(sections, rows, cells)
+    return parts
+
+
 def _divide(
-    body: etree._Element, starts: Set[etree._Element]
+    body: etree._Element,
+    starts: Set[etree._Element],
+    layout_parts: Set[etree._Element],
 ) -> dict[etree._Element, etree._Element]:
     """Copy `body` into one tree for what precedes the starts and one per start.
 
@@ -136,7 +179,8 @@ def _divide(
 
     A start can lie deep inside other elements. Each tree therefore gets its own
     copy of the elements that are open at its start. For an element that is copied
-    several times, the first copy is returned.
+    several times, the first copy is returned. The copies of `layout_parts` are
+    `<div>` elements.
     """
     copies: dict[etree._Element, etree._Element] = {}
     # `originals` holds the open elements of `body`, outermost first, and `opened`
@@ -144,12 +188,17 @@ def _divide(
     originals: list[etree._Element] = []
     opened: list[etree._Element] = []
 
+    def open_copy(original: etree._Element) -> None:
+        _open_copy(original, opened)
+        if original in layout_parts:
+            opened[-1].tag = f"{XHTML}div"
+
     def copy_element(original: etree._Element) -> None:
         if original in starts:
             opened.clear()
             for ancestor in originals:
-                _open_copy(ancestor, opened)
-        _open_copy(original, opened)
+                open_copy(ancestor)
+        open_copy(original)
         copies[original] = opened[-1]
         _append_text(opened[-1], original.text)
         originals.append(original)
@@ -173,7 +222,7 @@ def _add_heading(
     """Make the first block with text of the entry at `start` a heading.
 
     `starts` holds the starts of all entries. The block stays as it is when it
-    begins before the entry, is preformatted, or is a heading already.
+    begins before the entry, is preformatted or in a table, or is a heading already.
     """
     found = _find_text(start, starts)
     if found is None:
@@ -200,6 +249,8 @@ def _add_heading(
     if (leading if leading.is_visible() else _find_text(block[first])) != found:
         return
 
+    if block.tag == _TABLE or next(block.iterancestors(_TABLE), None) is not None:
+        return
     tag = HEADING_TAGS[min(level, len(HEADING_TAGS)) - 1]
     if block.tag == f"{XHTML}p":
         block.tag = tag

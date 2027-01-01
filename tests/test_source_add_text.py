@@ -184,6 +184,77 @@ def test_chapter_that_starts_inside_a_table_is_cut_there(
     assert "The end." not in files["002.md"]
 
 
+TWO = '<h1 id="two">Two</h1>'
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            f"<table><tr><td>One<p>x</p>{TWO}<p>y</p></td></tr></table>",
+            ["One\n\nx\n", "# Two\n\ny\n"],
+            id="single cell",
+        ),
+        pytest.param(
+            "<table><caption>Top</caption><tbody><tr><td>a</td><td>b</td></tr>"
+            f"<tr><td>c</td><td>{TWO}d</td></tr></tbody></table>",
+            ["Top\n\na\n\nb\n\nc\n", "# Two\n\nd\n"],
+            id="heading in a later cell",
+        ),
+        pytest.param(
+            f"<table><tr><td>a<table><tr><td>b</td><td>{TWO}</td></tr></table></td>"
+            "<td>c</td></tr></table>",
+            ["a\n\nb\n", "# Two\n\nc\n"],
+            id="heading in a table inside a table",
+        ),
+        pytest.param(
+            "<table><tr><td>a<table><tr><th>b</th><th>c</th></tr></table></td></tr>"
+            f"</table>{TWO}",
+            ["a\n\n| b | c |\n| --- | --- |\n", "# Two\n"],
+            id="table inside a single cell",
+        ),
+        pytest.param(
+            '<h1>One</h1><table><tr><th>a</th><th>b</th></tr><tr id="two">'
+            "<td>c</td><td>d</td></tr></table>",
+            [
+                "# One\n\n| a | b |\n| --- | --- |\n",
+                "|  |  |\n| --- | --- |\n| c | d |\n",
+            ],
+            id="table that is not for layout",
+        ),
+    ],
+)
+def test_chapter_in_the_middle_of_a_table(
+    host: Host, exogram: Path, body: str, expected: list[str]
+) -> None:
+    files = add_book(
+        host,
+        {"a.xhtml": body},
+        ONE_CHAPTER + nav_entry("Two", "../text/a.xhtml#two"),
+    )
+
+    assert [files["001.md"], files["002.md"]] == expected
+
+
+def test_table_of_a_book_without_headings(host: Host, exogram: Path) -> None:
+    """A table in which an entry starts is for layout, but not one after the start."""
+    files = add_book(
+        host,
+        {
+            "a.xhtml": '<p>One</p><table><tr><td>x</td><td>y</td></tr><tr><td id="two">'
+            "Two</td><td>z</td></tr></table>",
+            "b.xhtml": "<table><tr><th>a</th><th>b</th></tr></table><p>c</p>",
+        },
+        ONE_CHAPTER
+        + nav_entry("Two", "../text/a.xhtml#two")
+        + nav_entry("Three", "../text/b.xhtml"),
+    )
+
+    assert files["001.md"] == "# One\n\nx\n\ny\n"
+    assert files["002.md"] == "# Two\n\nz\n"
+    assert files["003.md"] == "| a | b |\n| --- | --- |\n\nc\n"
+
+
 PARTS_BODIES: dict[str, str | bytes] = {
     "front.xhtml": "<p>For the moths.</p>",
     "part1.xhtml": "<h1>Part One</h1><p>On paper.</p>",
