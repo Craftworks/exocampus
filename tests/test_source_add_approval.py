@@ -210,8 +210,10 @@ def test_id_in_use_is_shown_and_another_is_asked_for(
 ) -> None:
     first = build_book(host.home / "first.epub")
     assert host.run("source", "add", str(first), "--id", "other").returncode == 0
+    second = build_book(host.home / "second.epub", "Another Garden")
     used = exogram / "texts" / "the-paper-garden"
-    used.mkdir()
+    assert host.run("source", "add", str(second), "--id", used.name).returncode == 0
+    before = (used / "source.yaml").read_bytes()
     epub = build_book_in_parts(host.home / "given.epub")
 
     result = host.run_in_terminal(
@@ -223,7 +225,7 @@ def test_id_in_use_is_shown_and_another_is_asked_for(
     assert f"already in use by {exogram / 'texts' / 'other'}\n" in result.stderr
     assert result.stderr.count("If that is the same book, cancel") == 2
     assert (exogram / "texts" / "paper" / "001.md").exists()
-    assert list(used.iterdir()) == []
+    assert (used / "source.yaml").read_bytes() == before
 
 
 def keep_epub(host: Host, source_id: str, content: bytes) -> Path:
@@ -334,9 +336,9 @@ def test_no_approval_is_asked_for_an_epub_that_is_already_added(
 
     result = host.run_in_terminal("source", "add", str(renamed), typed="")
 
-    assert result.returncode == 1
-    assert "already added as book" in result.stderr
-    assert "Accept and write" not in result.stderr
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert [file.name for file in (exogram / "texts").iterdir()] == ["book"]
 
 
 @pytest.mark.parametrize("record", ["{", ""])
