@@ -197,6 +197,39 @@ def test_order_of_entries_inside_one_file_is_compared(
     assert ("Warning" in result.stderr) == is_warned
 
 
+def test_entry_can_point_to_the_root_of_a_file(host: Host, exogram: Path) -> None:
+    epub = build_epub(
+        host.home / "b.epub",
+        {
+            "a.xhtml": b'<html xmlns="http://www.w3.org/1999/xhtml" id="top">'
+            b"<body><h1>A</h1></body></html>"
+        },
+        nav=nav_entry("A", "../text/a.xhtml#top"),
+    )
+
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert result.stderr == ""
+    assert read_chapter_files(exogram) == {"001.md": "# A\n"}
+
+
+def test_empty_language_before_the_stated_one_is_skipped(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_epub(
+        host.home / "b.epub",
+        {"a.xhtml": "<h1>A</h1>"},
+        nav=nav_entry("A", "../text/a.xhtml"),
+        language="<dc:language/><dc:language>en</dc:language>",
+    )
+
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert result.stderr == ""
+    record = (exogram / "texts" / "book" / "source.yaml").read_text(encoding="utf-8")
+    assert "language: en\n" in record
+
+
 def read_chapter_files(exogram: Path) -> dict[str, str]:
     """Map the name of each chapter file of the source `book` to its text."""
     return {

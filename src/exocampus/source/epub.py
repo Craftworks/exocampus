@@ -225,8 +225,10 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         raise archive.error("META-INF/container.xml names no package document")
     package = archive.parse(package_name)
 
-    language = (package.findtext(f".//{_DUBLIN_CORE}language") or "").strip()
-    if not language:
+    languages = package.iterfind(f".//{_DUBLIN_CORE}language")
+    stated = (text for item in languages if (text := (item.text or "").strip()))
+    language = next(stated, None)
+    if language is None:
         raise archive.error("it does not state its language")
 
     title = _read_title(package.find(f".//{_DUBLIN_CORE}title"))
@@ -262,8 +264,12 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         document.tag = f"{XHTML}div"
         body.append(document)
         for element in document.iter():
-            # A file is a place too, without a fragment.
-            anchors = [""] if element is document else []
+            anchors = []
+            if element is document:
+                # A file is a place too, without a fragment.
+                anchors.append("")
+                if anchor := root.get("id", ""):
+                    anchors.append(anchor)
             if anchor := element.attrib.pop("id", ""):
                 anchors.append(anchor)
             if element.tag == f"{XHTML}a" and (
