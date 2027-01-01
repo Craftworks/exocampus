@@ -37,6 +37,9 @@ def resolve_link(base: str, href: str) -> tuple[str, str]:
 
 def has_block(element: etree._Element) -> bool:
     """Tell whether a block is inside the element, at any depth."""
+    # Most inline elements hold only text, and a search for so many names is slow.
+    if len(element) == 0:
+        return False
     return next(element.iterdescendants(*BLOCK_TAGS), None) is not None
 
 

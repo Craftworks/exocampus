@@ -45,11 +45,11 @@ _PLAIN = [XHTML + name for name in ("span", "font", "big", "small")]
 # These serve the style and the links of the book, and would only be noise.
 _OMITTED_ATTRIBUTES = {"class", "style", "id"}
 
-_BLOCKS = [tag.removeprefix(XHTML) for tag in BLOCK_TAGS] + ["hr"]
+_BLOCKS = {"hr", *(tag.removeprefix(XHTML) for tag in BLOCK_TAGS)}
 _EMPTY = {"br", "img", "hr", "col", "wbr"}
 # Where kept HTML gets a new line: before a block, and before the end of a container.
 _HTML_LINE = re.compile(
-    rf" *(</(?:table|thead|tbody|tfoot|tr|ul|ol|dl)>|<(?:{'|'.join(_BLOCKS)})[ >])"
+    rf" *(</(?:table|thead|tbody|tfoot|tr|ul|ol|dl)>|<(?:{'|'.join(sorted(_BLOCKS))})[ >])"
 )
 _SPACE = re.compile(r"[ \t\r\n]+")
 _LEADING_BLANKS = re.compile(r"\A(?:[ \t\r]*\n)+")
@@ -352,17 +352,22 @@ def _has_content(element: Tag) -> bool:
     return bool(element.get_text().strip()) or element.find("img") is not None
 
 
+def _find_blocks(element: Tag) -> list[Tag]:
+    # Faster than a search for the names, which compares every element with each.
+    return [child for child in element.find_all(True) if child.name in _BLOCKS]
+
+
 def _fits_on_line(cell: Tag) -> bool:
     """Tell whether a table cell can be written in a Markdown table."""
     if any(cell.get(name, "1") != "1" for name in ("colspan", "rowspan")):
         return False
-    blocks = cell.find_all(_BLOCKS)
+    blocks = _find_blocks(cell)
     if any(block.name not in ("p", "div") for block in blocks):
         return False
     paragraphs = [
         block
         for block in blocks
-        if _has_content(block) and not any(map(_has_content, block.find_all(_BLOCKS)))
+        if _has_content(block) and not any(map(_has_content, _find_blocks(block)))
     ]
     if not paragraphs:
         return True
