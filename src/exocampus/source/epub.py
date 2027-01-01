@@ -57,8 +57,9 @@ class Book:
     in it has a target. `body` is one XHTML `<body>` with the text in reading order:
     each child is a `<div>` with the content of one file. It holds no comments or
     processing instructions. Text that the book strikes out, by a tag or in CSS, is
-    inside `<s>`, which holds no blocks; no other tag strikes text out. `text_files` holds the files that `body` was read from, in
-    the same order, for checking that reading them lost no text.
+    inside `<s>`, which holds no blocks; no other tag strikes text out. `text_files`
+    holds the files that `body` was read from, in the same order, for checking that
+    reading them lost no text.
     """
 
     epub: bytes
@@ -332,4 +333,3 @@ def _locate(
 
 def _points_to_text(entry: TocEntry) -> bool:
     return entry.target is not None or any(map(_points_to_text, entry.children))
-

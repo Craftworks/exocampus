@@ -31,8 +31,6 @@ _EMPHASIS = {
     "dfn": Emphasis.EMPHASIZED,
     "var": Emphasis.EMPHASIZED,
     "s": Emphasis.STRUCK,
-    "del": Emphasis.STRUCK,
-    "strike": Emphasis.STRUCK,
 }
 _CODE = ["code", "kbd", "samp", "tt"]
 _MARKING = ["u", "ins", "mark"]
@@ -41,7 +39,7 @@ _HTML_ONLY = ["sup", "sub", "ruby", "math", *_MARKING]
 # Follows inline code during the conversion. XML cannot contain this character.
 _CODE_END = "\x07"
 # Code that holds one of these cannot be Markdown, which would show them as text.
-_NOT_IN_CODE = [*_HTML_ONLY, "s", "del", "strike", "img"]
+_NOT_IN_CODE = [*_HTML_ONLY, "s", "img"]
 # Their tags say nothing, and would split the text.
 _PLAIN = [XHTML + name for name in ("span", "font", "big", "small")]
 # These serve the style and the links of the book, and would only be noise.
@@ -68,11 +66,13 @@ def convert_to_markdown(chapter_files: list[ChapterFile]) -> dict[str, str]:
     as HTML without its classes, styles and identifiers:
 
     - superscripts, subscripts, ruby, formulas, underlined, inserted and highlighted
-      text, and definition lists
+      text, definition lists, and lists with letters or with numbers of their own
     - a table with merged cells, or with a cell that does not fit on one line because
       it holds code, a list, another table or several paragraphs
     - code in which something is struck out or one of the above, or that holds an
       image, and inline code with line breaks
+
+    Struck-out text is expected in `<s>`, as in `Book.body`.
 
     Other markup inside code, such as bold keywords, is left out. Links, images and
     footnotes get the default form of markdownify, which can lose their meaning.
@@ -181,7 +181,7 @@ class _Converter(MarkdownConverter):
         parents = parent_tags or set()
         if node.name == "table":
             return self._convert_table(node, parents)
-        if node.name == "dl":
+        if node.name == "dl" or _has_special_numbers(node):
             return _write_html_block(node)
         if node.name == "pre":
             return _convert_code_block(node)
@@ -204,7 +204,7 @@ class _Converter(MarkdownConverter):
 
     convert_b = convert_strong = _convert_emphasis
     convert_i = convert_em = convert_cite = convert_dfn = convert_var = convert_b
-    convert_s = convert_del = convert_strike = convert_b
+    convert_s = convert_b
 
     def convert_a(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         """Keep the space at the edges, which the default can lose."""
@@ -236,19 +236,19 @@ class _Converter(MarkdownConverter):
     convert_th = convert_td
 
     def _convert_table(self, table: Tag, parents: set[str]) -> str:
-        sections = [table, *table.find_all(_SECTIONS, recursive=False)]
-        rows = [
-            row.find_all(["td", "th"], recursive=False)
-            for section in sections
-            for row in section.find_all("tr", recursive=False)
-        ]
-        rows = [row for row in rows if row]
+        rows = []
+        for part in table.find_all(["tr", *_SECTIONS], recursive=False):
+            is_row = part.name == "tr"
+            for row in [part] if is_row else part.find_all("tr", recursive=False):
+                if cells := row.find_all(["td", "th"], recursive=False):
+                    rows.append(cells)
         if not rows or not all(_fits_on_line(cell) for row in rows for cell in row):
             return _write_html_block(table)
 
         parents = parents | {"table"}
         lines = [[self.process_tag(cell, parents) for cell in row] for row in rows]
-        is_in_head = table.find("thead", recursive=False) is not None
+        head = rows[0][0].find_parent("thead")
+        is_in_head = head is not None and head.parent is table
         if not (is_in_head or all(cell.name == "th" for cell in rows[0])):
             # A table of GitHub always has a header.
             lines.insert(0, [])
@@ -286,6 +286,18 @@ class _Converter(MarkdownConverter):
             return str(self.escape(line, set()))  # type: ignore[attr-defined]
 
         return _write_html(element, write_text)
+
+
+def _has_special_numbers(element: Tag) -> bool:
+    """Tell whether it is a list with letters, or numbers that do not just count up."""
+    return element.name == "ol" and (
+        element.get("type", "1") != "1"
+        or element.get("reversed") is not None
+        or any(
+            item.get("value") is not None
+            for item in element.find_all("li", recursive=False)
+        )
+    )
 
 
 def _convert_code_block(code: Tag) -> str:

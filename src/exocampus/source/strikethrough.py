@@ -40,8 +40,8 @@ _KEYWORDS = {
 
 
 @dataclass(frozen=True)
-class _Rule:
-    """A declaration in a stylesheet, with the selectors of its rule."""
+class _Declaration:
+    """A declaration about lines in a stylesheet, with the selectors of its rule."""
 
     selectors: list[cssselect2.compiler.CompiledSelector]
     is_important: bool
@@ -58,7 +58,7 @@ class StrikethroughReader:
     def __init__(self, read_file: Callable[[str], bytes | None]) -> None:
         self._read_file = read_file
         # The files of a book share their stylesheets.
-        self._rules_by_file: dict[str, list[_Rule]] = {}
+        self._rules_by_file: dict[str, list[_Declaration]] = {}
 
     def mark(self, document: etree._Element, name: str) -> None:
         """Put all struck-out text of a file into `<s>` elements.
@@ -72,8 +72,10 @@ class StrikethroughReader:
         Linked stylesheets with their imports, `<style>` elements and `style`
         attributes count, in the order of precedence that CSS defines. Rules for
         another medium than the screen, rules that depend on features of the screen,
-        and rules with a selector that cssselect2 does not support do not. Like in a
-        reading system, a stylesheet that the EPUB does not hold has no effect.
+        and rules with a selector that cssselect2 does not support do not. Neither do
+        `@supports`, `@layer`, `@namespace`, rules inside other style rules and the
+        property `all`. Like in a reading system, a stylesheet that the EPUB does not
+        hold has no effect.
         """
         matcher = cssselect2.Matcher()
         for rule in self._read_document_rules(document, name):
@@ -105,7 +107,7 @@ class StrikethroughReader:
 
     def _read_document_rules(
         self, document: etree._Element, name: str
-    ) -> Iterator[_Rule]:
+    ) -> Iterator[_Declaration]:
         for element in document.iter(f"{XHTML}link", f"{XHTML}style"):
             if element.get("type", "text/css").strip().lower() != "text/css":
                 continue
@@ -121,7 +123,9 @@ class StrikethroughReader:
                     resolve_link(name, element.get("href", ""))[0], frozenset()
                 )
 
-    def _read_file_rules(self, name: str, importing: frozenset[str]) -> list[_Rule]:
+    def _read_file_rules(
+        self, name: str, importing: frozenset[str]
+    ) -> list[_Declaration]:
         """Return the rules of a file, which the files `importing` import."""
         if name in importing:
             return []
@@ -136,7 +140,7 @@ class StrikethroughReader:
 
     def _read_rules(
         self, rules: Iterable[ast.Node], name: str, importing: frozenset[str]
-    ) -> Iterator[_Rule]:
+    ) -> Iterator[_Declaration]:
         """Yield what the rules in the file `name` say about lines, in order."""
         for rule in rules:
             if isinstance(rule, ast.QualifiedRule):
@@ -154,7 +158,7 @@ class StrikethroughReader:
                     yield from self._read_file_rules(file, importing)
 
 
-def _read_rule(rule: ast.QualifiedRule) -> Iterator[_Rule]:
+def _read_rule(rule: ast.QualifiedRule) -> Iterator[_Declaration]:
     declarations = list(_read_declarations(rule.content))
     if not declarations:
         return
@@ -165,7 +169,7 @@ def _read_rule(rule: ast.QualifiedRule) -> Iterator[_Rule]:
     # A pseudo-element such as `::before` is not the element itself.
     selectors = [selector for selector in selectors if selector.pseudo_element is None]
     for is_important, line in declarations:
-        yield _Rule(selectors, is_important, line)
+        yield _Declaration(selectors, is_important, line)
 
 
 def _read_declarations(
@@ -209,7 +213,8 @@ def _read_line(declaration: ast.Declaration) -> _Line | None:
 
 
 def _find_line(
-    element: etree._Element, matches: list[tuple[tuple[int, ...], int, None, _Rule]]
+    element: etree._Element,
+    matches: list[tuple[tuple[int, ...], int, None, _Declaration]],
 ) -> _Line:
     """Return what the declaration with precedence says about the element.
 

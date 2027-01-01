@@ -9,7 +9,7 @@ from lxml import etree
 from exocampus.source.epub import Book, TocEntry
 from exocampus.source.xhtml import BLOCK_TAGS, HEADING_TAGS, XHTML
 
-_LINE_TAGS = [f"{XHTML}p", *HEADING_TAGS]
+_PARAGRAPH_TAGS = [f"{XHTML}p", *HEADING_TAGS]
 _TABLE = f"{XHTML}table"
 _ROW = f"{XHTML}tr"
 _SECTION_TAGS = [XHTML + name for name in ("caption", "thead", "tbody", "tfoot")]
@@ -123,7 +123,7 @@ def _find_start(target: etree._Element) -> etree._Element:
 
     A target at the beginning of a paragraph or heading stands for all of it.
     """
-    for line in target.iterancestors(*_LINE_TAGS):
+    for line in target.iterancestors(*_PARAGRAPH_TAGS):
         if not _has_text_before(target, line):
             return line
     return target

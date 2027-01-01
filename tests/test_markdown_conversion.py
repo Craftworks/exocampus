@@ -129,6 +129,10 @@ def test_text_decoration(body: str, markdown: str) -> None:
         ("<p><u>a</u> <ins>b</ins> <mark>c</mark></p>",
          "<u>a</u> <ins>b</ins> <mark>c</mark>"),
         ("<p>a<b>x<sup>2</sup></b>.</p>", "a**x<sup>2</sup>**."),
+        ('<ol start="3"><li>a</li></ol>', "3. a"),
+        ('<ol type="a"><li>a</li><li>b</li></ol>',
+         '<ol type="a">\n<li>a</li>\n<li>b</li>\n</ol>'),
+        ('<ol><li value="7">a</li></ol>', '<ol>\n<li value="7">a</li>\n</ol>'),
         ("<dl><dt>a</dt><dd><p>b</p><p>c &amp; d</p></dd></dl>",
          "<dl>\n<dt>a</dt>\n<dd>\n<p>b</p>\n<p>c &amp; d</p></dd>\n</dl>"),
     ],
@@ -155,6 +159,12 @@ def test_structure_that_markdown_lacks_stays_html(body: str, markdown: str) -> N
             "<table><tr><th>a</th></tr><tr><td>b</td><td>c</td></tr></table>",
             "| a |  |\n| --- | --- |\n| b | c |",
             id="rows of different lengths",
+        ),
+        pytest.param(
+            "<table><thead><tr><td>a</td><td>b</td></tr></thead>"
+            "<tr><td>c</td><td>d</td></tr></table>",
+            "| a | b |\n| --- | --- |\n| c | d |",
+            id="rows beside the head",
         ),
         pytest.param(
             "<p>x</p><table><caption>Table 1</caption>"
