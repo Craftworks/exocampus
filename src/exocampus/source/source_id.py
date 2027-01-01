@@ -3,8 +3,8 @@
 import re
 import unicodedata
 
-# A plain hyphen or colon can also be part of a word, as in "Self-Made" or "1:1".
-_SUBTITLE = re.compile(r"(?::\s|：|\s[-–]\s|—).*", re.DOTALL)
+from exocampus.source.book_title import split_at_punctuation
+
 _EDITION_WORD = (
     r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth"
     r"|\d+(?:st|nd|rd|th)|new|revised|updated|expanded|anniversary)"
@@ -34,7 +34,7 @@ def propose_source_id(title: str) -> str | None:
     words with hyphens. Returns `None` when the rest holds no letters or digits, or
     any outside ASCII: romanizing or dropping them could misread the title.
     """
-    name = _SUBTITLE.sub("", unicodedata.normalize("NFC", title))
+    name, _ = split_at_punctuation(unicodedata.normalize("NFC", title))
     name = _EDITION.sub("", name)
     if any(character.isalnum() and not character.isascii() for character in name):
         return None

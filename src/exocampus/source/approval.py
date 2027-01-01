@@ -9,7 +9,9 @@ from rich import box
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
+from exocampus.source.book_title import TitleEvidence
 from exocampus.source.chapters import ChapterFile, divide_book
 from exocampus.source.epub import Book
 from exocampus.source.source_id import is_valid_source_id, propose_source_id
@@ -51,12 +53,10 @@ def ask_for_approval(
     for the book. Nothing is written. Raises `typer.Abort` when the curator cancels.
     Call it only when `can_ask()`.
     """
-    title = book.title or "(none in the EPUB)"
-    _show("\nBook title")
-    _console.print(Panel(title, style="bold", expand=False))
+    _show_book(book)
     _show("Nothing is written until you accept. Type q or exit to cancel.", "dim")
     if source_id is None:
-        source_id = propose_source_id(book.title.removesuffix(book.subtitle))
+        source_id = propose_source_id(book.title.main)
         if source_id is None:
             _show("\nNo source ID can be made from the title.", "yellow")
         if source_id is None or not _check_id(source_id, book, store):
@@ -81,6 +81,36 @@ def ask_for_approval(
             _show_files(chapter_files)
         elif _check_id(answer, book, store):
             source_id = answer
+
+
+def _show_book(book: Book) -> None:
+    """Show what the EPUB tells about the book, and on what each value rests.
+
+    A subtitle that the title in the EPUB lacks can still exist, so it is unknown.
+    """
+    title = book.title
+    is_divided = title.evidence is not TitleEvidence.NOTHING
+    main = ("✓" if is_divided else "?", title.main, title.evidence.value)
+    if not title.full:
+        main = ("?", "unknown", "the EPUB states no title")
+    subtitle = ("✓", title.subtitle, "")
+    if not title.subtitle:
+        subtitle = ("?", "unknown", "the EPUB shows none")
+    isbn = ("✓", book.isbn, "")
+    if not book.isbn:
+        isbn = ("?", "unknown", "the metadata of the EPUB holds no valid ISBN")
+
+    table = Table(box=None, show_header=False, padding=(0, 1))
+    table.add_column(style="bold", no_wrap=True)
+    table.add_column(no_wrap=True)
+    table.add_column(overflow="fold")
+    rows = [("Main title", main), ("Subtitle", subtitle), ("ISBN", isbn)]
+    for name, (mark, value, reason) in rows:
+        colour = "green" if mark == "✓" else "yellow"
+        table.add_row(name, Text(mark, colour), Text(value, colour))
+        if reason:
+            table.add_row("", "", Text(reason, "dim"))
+    _console.print(Panel(table, title="Book", title_align="left", expand=False))
 
 
 def _show_files(chapter_files: list[ChapterFile]) -> None:

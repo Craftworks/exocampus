@@ -29,13 +29,18 @@ def split_lines(screen: str) -> list[list[str]]:
     return [line.split() for line in screen.splitlines()]
 
 
+def read_box(screen: str) -> list[list[str]]:
+    """Return the words of each line in the box about the book."""
+    return [line.strip("│ ").split() for line in screen.splitlines() if "│" in line]
+
+
 def test_enter_accepts_the_proposed_id(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
     result = host.run_in_terminal("source", "add", str(epub), typed="\n")
 
     assert result.returncode == 0
-    assert result.stderr.index("Book title") < result.stderr.index("The Paper Garden")
+    assert ["Main", "title", "?", "The", "Paper", "Garden"] in read_box(result.stderr)
     assert "the-paper-garden" in result.stderr
     lines = split_lines(result.stderr)
     assert ["001.md", "18", "On", "Seeds"] in lines
@@ -390,9 +395,92 @@ def test_subtitle_on_the_title_page_is_left_out_of_the_proposed_id(
 
 
 def test_title_is_shown_as_it_is_written(host: Host, exogram: Path) -> None:
-    epub = build_book(host.home / "given.epub", "Paper [bold]:key: Garden")
+    epub = build_book(host.home / "given.epub", "Paper [bold]:key:Garden")
 
     result = host.run_in_terminal("source", "add", str(epub), typed="paper\n\n")
 
     assert result.returncode == 0
-    assert "Paper [bold]:key: Garden" in result.stderr
+    assert "Paper [bold]:key:Garden" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("title", "title_page", "main", "subtitle", "reason"),
+    [
+        (
+            "Paper Garden All About Moths",
+            "<p>Paper Garden</p><p>All About Moths</p>",
+            "✓ Paper Garden",
+            "✓ All About Moths",
+            "the title page shows the subtitle",
+        ),
+        (
+            "Paper Garden: All About Moths",
+            "<p>x</p>",
+            "✓ Paper Garden",
+            "✓ All About Moths",
+            "punctuation in the title",
+        ),
+        (
+            "Paper Garden",
+            "<h1>Paper Garden</h1>",
+            "✓ Paper Garden",
+            "? unknown",
+            "in one piece",
+        ),
+        (
+            "Paper Garden",
+            "<p>x</p>",
+            "? Paper Garden",
+            "? unknown",
+            "nothing in the EPUB shows",
+        ),
+        ("", "<p>x</p>", "? unknown", "? unknown", "the EPUB states no title"),
+    ],
+)
+def test_screen_shows_how_the_title_was_divided(
+    host: Host,
+    exogram: Path,
+    title: str,
+    title_page: str,
+    main: str,
+    subtitle: str,
+    reason: str,
+) -> None:
+    epub = build_epub(
+        host.home / "given.epub",
+        {"title.xhtml": title_page, "a.xhtml": "<h1>Seeds</h1>"},
+        nav=nav_entry("Seeds", "../text/a.xhtml"),
+        title=f"<dc:title>{title}</dc:title>",
+    )
+
+    result = host.run_in_terminal("source", "add", str(epub), typed="q\n")
+
+    rows = read_box(result.stderr)
+    assert ["Main", "title", *main.split()] in rows
+    assert ["Subtitle", *subtitle.split()] in rows
+    assert reason in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("identifier", "expected"),
+    [
+        ("urn:isbn:978-0-00-000000-2", "✓ 9780000000002"),
+        ("0-00-000001-9", "✓ 0000000019"),
+        ("9780000000003", "? unknown"),
+        ("1234567890", "? unknown"),
+    ],
+)
+def test_screen_shows_a_valid_isbn(
+    host: Host, exogram: Path, identifier: str, expected: str
+) -> None:
+    epub = build_epub(
+        host.home / "given.epub",
+        {"a.xhtml": "<h1>Seeds</h1>"},
+        nav=nav_entry("Seeds", "../text/a.xhtml"),
+        title="<dc:title>Paper</dc:title>"
+        f"<dc:identifier>{identifier}</dc:identifier>",
+    )
+
+    result = host.run_in_terminal("source", "add", str(epub), typed="q\n")
+
+    assert ["ISBN", *expected.split()] in read_box(result.stderr)
