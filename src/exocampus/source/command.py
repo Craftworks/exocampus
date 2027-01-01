@@ -47,8 +47,9 @@ def add(
 
     Before writing, the command compares the converted text with the EPUB, and stops
     when text was lost or changed. It refuses an EPUB with DRM, without a table of
-    contents or without a language. It warns about an entry in the table of contents
-    that points to a missing file, and about entries that are not in reading order.
+    contents or without a language, and one whose table of contents points to a place
+    that an existing file does not have. It only warns about an entry that points to a
+    missing file, and about entries that are not in reading order.
 
     The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
     ~/.local/share. A failed run leaves Exogram as it was. If the command is killed

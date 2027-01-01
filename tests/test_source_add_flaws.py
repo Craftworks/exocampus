@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Host
-from epub_builder import build_epub, nav_entry
+from epub_builder import build_epub, nav_entry, ncx_entry
 
 AES = "http://www.w3.org/2001/04/xmlenc#aes256-cbc"
 FONT_OBFUSCATION = "http://www.idpf.org/2008/embedding"
@@ -195,6 +195,26 @@ def test_order_of_entries_inside_one_file_is_compared(
     assert result.returncode == 0
     assert ('lists "One" before "Two"' in result.stderr) == is_warned
     assert ("Warning" in result.stderr) == is_warned
+
+
+def test_unusable_table_of_contents_is_replaced_by_the_ncx_with_a_warning(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_epub(
+        host.home / "b.epub",
+        {"a.xhtml": "<h1>A</h1>"},
+        nav=nav_entry("A", "../text/lost.xhtml"),
+        ncx=ncx_entry("A", "../text/a.xhtml"),
+    )
+
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert result.returncode == 0
+    assert result.stderr == (
+        "Warning: The table of contents in OEBPS/toc/nav.xhtml is not used, because "
+        "none of its entries points to the text.\n"
+    )
+    assert read_chapter_files(exogram) == {"001.md": "# A\n"}
 
 
 def test_entry_can_point_to_the_root_of_a_file(host: Host, exogram: Path) -> None:

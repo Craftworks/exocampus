@@ -129,8 +129,9 @@ class _Archive:
     """The files inside an EPUB.
 
     `encrypted` holds the names of the files that the EPUB declares as encrypted.
-    Reading one of them is an error. The tool never reads fonts, so a book in which
-    only the fonts are obfuscated, which is declared in the same way, can be read.
+    Reading one of them is an error. The tool never reads fonts or images, so a book
+    in which only the fonts are obfuscated, which is declared in the same way, can be
+    read.
     """
 
     path: Path
@@ -296,13 +297,21 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         for item_id, item in items.items()
         if item.get("media-type") == "application/x-dtbncx+xml"
     ]
+    unused: list[str] = []
     for name, read_links in tocs:
         links = read_links(archive.parse(name))
         warnings: list[str] = []
         toc = _locate_entries(archive, name, links, targets, warnings)
         places = list(_list_places(toc))
-        if places:
-            warnings.extend(_check_order(places, targets))
+        if not places:
+            unused.append(
+                f"The table of contents in {name} is not used, because none of its "
+                "entries points to the text."
+            )
+        else:
+            order_flaw = _find_order_flaw(places, targets)
+            if order_flaw is not None:
+                warnings.append(order_flaw)
             return Book(
                 epub=epub,
                 title=divide_title(title, body),
@@ -311,7 +320,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
                 toc=toc,
                 body=body,
                 text_files=text_files,
-                warnings=warnings,
+                warnings=unused + warnings,
             )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
@@ -389,43 +398,50 @@ def _locate_entries(
     targets: dict[str, etree._Element],
     warnings: list[str],
 ) -> list[TocEntry]:
-    """Return the entries with their targets, and add to `warnings` what is left out.
+    """Return the entries with their targets, and add to `warnings` what is ignored.
 
     An entry for a missing file is left out. When it holds other entries, it stays
-    without a target instead, so that they keep their level. An entry for a file that
-    exists, but not for a place in the text, is an error: leaving it out would hide
-    that a chapter is not divided, or that its text is not read.
+    without a target instead, so that they keep their level.
     """
     entries = []
     for link in links:
         target = None
-        is_lost = False
         if link.href is not None:
-            name, fragment = resolve_link(toc_name, link.href)
-            target = targets.get(write_address(name, fragment))
+            target = _find_target(archive, toc_name, link.title, link.href, targets)
             if target is None:
-                if archive.has(name):
-                    is_read = write_address(name) in targets
-                    raise archive.error(
-                        f'the table-of-contents entry "{link.title}" points to '
-                        f"{link.href}, but {name} "
-                        + (
-                            f"has no anchor {fragment}"
-                            if is_read
-                            else "is not in the reading order"
-                        )
-                    )
-                is_lost = True
                 warnings.append(
-                    f'The table-of-contents entry "{link.title}" is left out, because '
+                    f'The table-of-contents entry "{link.title}" is ignored, because '
                     f"it points to {link.href}, which is not a file in the EPUB."
                 )
         children = _locate_entries(
             archive, toc_name, link.children, targets, warnings
         )
-        if children or not is_lost:
+        if children or target is not None or link.href is None:
             entries.append(TocEntry(link.title, target, children))
     return entries
+
+
+def _find_target(
+    archive: _Archive,
+    toc_name: str,
+    title: str,
+    href: str,
+    targets: dict[str, etree._Element],
+) -> etree._Element | None:
+    """Return the place that an entry points to, or `None` when its file is missing.
+
+    An entry for a file that exists, but not for a place in the text, is an error:
+    ignoring it would hide that a chapter is not divided, or that its text is not read.
+    """
+    name, fragment = resolve_link(toc_name, href)
+    target = targets.get(write_address(name, fragment))
+    if target is not None or not archive.has(name):
+        return target
+    is_read = write_address(name) in targets
+    reason = f"has no anchor {fragment}" if is_read else "is not in the reading order"
+    raise archive.error(
+        f'the table-of-contents entry "{title}" points to {href}, but {name} {reason}'
+    )
 
 
 def _list_places(toc: list[TocEntry]) -> Iterator[tuple[str, etree._Element]]:
@@ -436,10 +452,10 @@ def _list_places(toc: list[TocEntry]) -> Iterator[tuple[str, etree._Element]]:
         yield from _list_places(entry.children)
 
 
-def _check_order(
+def _find_order_flaw(
     places: list[tuple[str, etree._Element]], targets: dict[str, etree._Element]
-) -> Iterator[str]:
-    """Yield a warning when the entries are not in reading order.
+) -> str | None:
+    """Return a warning when the entries are not in reading order, or else `None`.
 
     `places` is what `_list_places` yields, and `targets` holds all targets in
     reading order. The warning names the first two neighbours in the wrong order.
@@ -447,9 +463,9 @@ def _check_order(
     positions = {element: number for number, element in enumerate(targets.values())}
     for (title, target), (next_title, next_target) in itertools.pairwise(places):
         if positions[next_target] < positions[target]:
-            yield (
+            return (
                 "The table of contents does not follow the reading order: it lists "
                 f'"{title}" before "{next_title}", which comes earlier in the text. '
                 "The chapter files are in reading order."
             )
-            return
+    return None
