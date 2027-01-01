@@ -167,6 +167,7 @@ CODE = "<pre>\nif x:\n\n    y = <b>1</b>\n</pre>"
         ("<pre>\n</pre><p>a</p>", "a\n"),
         ("<pre><div>a</div><div>  b</div>c</pre>", "```\na\n  b\nc\n```\n"),
         ("<pre><div>a</div>\n<div>  b</div>\nc</pre>", "```\na\n  b\nc\n```\n"),
+        ("<pre><div>a</div><b>  b</b></pre>", "```\na\n  b\n```\n"),
         (
             f"<table><tr><td>{CODE}</td><td>a</td></tr></table>",
             "<table><tr><td><pre>if x:&#10;&#10;    y = <b>1</b></pre></td>"
@@ -182,6 +183,7 @@ CODE = "<pre>\nif x:\n\n    y = <b>1</b>\n</pre>"
         "empty",
         "blocks",
         "blocks on lines of their own",
+        "block before a tag",
         "in an HTML table",
         "HTML",
     ],

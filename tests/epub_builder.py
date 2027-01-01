@@ -78,14 +78,15 @@ def build_epub(
     ncx: str = "",
     title: str = "<dc:title>The Paper Garden</dc:title>",
     language: str = "<dc:language>en</dc:language>",
+    stylesheets: dict[str, str] | None = None,
 ) -> Path:
     """Write an EPUB to `path` and return the path.
 
     `bodies` maps each file name to the content of its `<body>`, in reading
     order. Content given as bytes becomes the whole file. `nav` and `ncx` hold
     the entries of the table of contents of that kind, which is left out when
-    empty. The table of contents lies in its own folder, `OEBPS/toc/`, and the
-    text in `OEBPS/text/`.
+    empty. The table of contents lies in its own folder, `OEBPS/toc/`, the text in
+    `OEBPS/text/` and the `stylesheets`, by file name, in `OEBPS/css/`.
     """
     toc_item = ""
     if ncx:
@@ -125,6 +126,8 @@ def build_epub(
                 f"OEBPS/text/{name}",
                 body if isinstance(body, bytes) else DOCUMENT.format(body=body),
             )
+        for name, css in (stylesheets or {}).items():
+            archive.writestr(f"OEBPS/css/{name}", css)
     return path
 
 

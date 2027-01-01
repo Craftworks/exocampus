@@ -3,7 +3,6 @@
 import codecs
 import copy
 import io
-import posixpath
 import re
 import zipfile
 import zlib
@@ -11,14 +10,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from html.entities import html5
 from pathlib import Path
-from urllib.parse import unquote
 
 from lxml import etree
 
 from exocampus.errors import CuratorError
 from exocampus.source.book_title import BookTitle, divide_title
+from exocampus.source.strikethrough import StrikethroughReader
+from exocampus.source.xhtml import XHTML, resolve_link
 
-XHTML = "{http://www.w3.org/1999/xhtml}"
 EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 _PACKAGE = "{http://www.idpf.org/2007/opf}"
@@ -57,8 +56,10 @@ class Book:
     as it is written there. `toc` holds the outermost entries, and at least one entry
     in it has a target. `body` is one XHTML `<body>` with the text in reading order:
     each child is a `<div>` with the content of one file. It holds no comments or
-    processing instructions. `text_files` holds the files that `body` was read from, in
-    the same order, for checking that reading them lost no text.
+    processing instructions. Text that the book strikes out, by a tag or in CSS, is
+    inside `<s>`, which holds no blocks; no other tag strikes text out. `text_files`
+    holds the files that `body` was read from, in the same order, for checking that
+    reading them lost no text.
     """
 
     epub: bytes
@@ -126,6 +127,10 @@ class _Archive:
         except (zipfile.BadZipFile, zlib.error, RuntimeError) as error:
             raise self.error(f"{name} cannot be unpacked: {error}") from error
 
+    def read_if_present(self, name: str) -> bytes | None:
+        """Return the content of the file `name`, or `None` when there is none."""
+        return self.read(name) if name in self.archive.NameToInfo else None
+
     def parse_content(self, file: TextFile) -> etree._Element:
         """Return the root element of an XML file that is already read."""
         try:
@@ -182,13 +187,14 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         item.get("id"): item for item in package.iterfind(f".//{_PACKAGE}item")
     }
     names = {
-        item_id: _resolve(package_name, item.get("href", ""))[0]
+        item_id: resolve_link(package_name, item.get("href", ""))[0]
         for item_id, item in items.items()
     }
 
     body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
     text_files: list[TextFile] = []
     targets: dict[tuple[str, str], etree._Element] = {}
+    strikethrough = StrikethroughReader(archive.read_if_present)
     for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
         item_id = itemref.get("idref")
         if item_id not in names:
@@ -196,9 +202,11 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         name = names[item_id]
         file = TextFile(name, archive.read(name))
         text_files.append(file)
-        document = archive.parse_content(file).find(f"{XHTML}body")
+        root = archive.parse_content(file)
+        document = root.find(f"{XHTML}body")
         if document is None:
             raise archive.error(f"{name} is in the reading order but has no text")
+        strikethrough.mark(root, name)
         # A copy declares its namespaces itself. Without the declaration on <html>,
         # lxml needs quadratic time to move the original into another tree.
         document = copy.deepcopy(document)
@@ -313,7 +321,7 @@ def _locate(
 ) -> TocEntry:
     target = None
     if link.href is not None:
-        target = targets.get(_resolve(toc_name, link.href))
+        target = targets.get(resolve_link(toc_name, link.href))
         if target is None:
             raise archive.error(
                 f'the entry "{link.title}" of its table of contents points to '
@@ -325,12 +333,3 @@ def _locate(
 
 def _points_to_text(entry: TocEntry) -> bool:
     return entry.target is not None or any(map(_points_to_text, entry.children))
-
-
-def _resolve(base: str, href: str) -> tuple[str, str]:
-    """Return the file name and the fragment of a link in the file `base`."""
-    # Decoding first would take an encoded "#" for the start of the fragment.
-    path, _, fragment = href.partition("#")
-    folder = posixpath.dirname(base)
-    name = posixpath.normpath(posixpath.join(folder, unquote(path))) if path else base
-    return name, unquote(fragment)
