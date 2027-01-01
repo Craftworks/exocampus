@@ -6,8 +6,8 @@ import io
 import re
 import zipfile
 import zlib
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Set
+from dataclasses import dataclass, replace
 from html.entities import html5
 from pathlib import Path
 
@@ -29,6 +29,7 @@ _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 _PACKAGE = "{http://www.idpf.org/2007/opf}"
 _DUBLIN_CORE = "{http://purl.org/dc/elements/1.1/}"
 _NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
+_CIPHER_REFERENCE = "{http://www.w3.org/2001/04/xmlenc#}CipherReference"
 _LINK_ATTRIBUTES = ("href", "src", XLINK_HREF)
 
 
@@ -114,15 +115,23 @@ def read_epub(path: Path) -> Book:
             f"{path} is not an EPUB: {error}\nGive the path of an EPUB file."
         ) from error
     with archive:
-        return _read_book(_Archive(path, archive), data)
+        files = _Archive(path, archive)
+        encrypted = _list_encrypted_files(files)
+        return _read_book(replace(files, encrypted=encrypted), data)
 
 
 @dataclass(frozen=True)
 class _Archive:
-    """The XML files inside an EPUB."""
+    """The files inside an EPUB.
+
+    `encrypted` holds the names of the files that the EPUB declares as encrypted.
+    Reading one of them is an error. The tool never reads fonts, so a book in which
+    only the fonts are obfuscated, which is declared in the same way, can be read.
+    """
 
     path: Path
     archive: zipfile.ZipFile
+    encrypted: Set[str] = frozenset()
 
     def parse(self, name: str) -> etree._Element:
         """Return the root element of the XML file `name`."""
@@ -130,6 +139,11 @@ class _Archive:
 
     def read(self, name: str) -> bytes:
         """Return the content of the file `name`."""
+        if name in self.encrypted:
+            raise self.error(
+                f"it has DRM, because {name} is encrypted",
+                "Use a copy of the book without DRM.",
+            )
         try:
             return self.archive.read(name)
         except KeyError as error:
@@ -149,12 +163,13 @@ class _Archive:
         except (etree.XMLSyntaxError, UnicodeDecodeError) as error:
             raise self.error(f"{file.name} is not valid XML: {error}") from error
 
-    def error(self, reason: str) -> CuratorError:
+    def error(
+        self,
+        reason: str,
+        advice: str = "Use another copy of the book, or correct the EPUB.",
+    ) -> CuratorError:
         """Return the error for an EPUB that cannot be used because of `reason`."""
-        return CuratorError(
-            f"{self.path} cannot be added: {reason}.\n"
-            "Use another copy of the book, or correct the EPUB."
-        )
+        return CuratorError(f"{self.path} cannot be added: {reason}.\n{advice}")
 
 
 # In CDATA and comments, an ampersand is an ordinary character.
@@ -179,6 +194,20 @@ def _replace_named_entity(match: re.Match[bytes]) -> bytes:
     if name in _XML_ENTITIES or name not in html5:
         return match[0]
     return "".join(f"&#{ord(character)};" for character in html5[name]).encode("ascii")
+
+
+def _list_encrypted_files(archive: _Archive) -> set[str]:
+    """Return the names of the files that the EPUB declares as encrypted."""
+    name = "META-INF/encryption.xml"
+    content = archive.read_if_present(name)
+    if content is None:
+        return set()
+    declaration = archive.parse_content(TextFile(name, content))
+    # Unlike other links in an EPUB, these start at its root.
+    return {
+        resolve_link("", reference.get("URI", ""))[0]
+        for reference in declaration.iter(_CIPHER_REFERENCE)
+    }
 
 
 def _read_book(archive: _Archive, epub: bytes) -> Book:

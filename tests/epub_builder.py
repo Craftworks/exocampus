@@ -56,6 +56,18 @@ NCX = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+ENCRYPTION = """<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+            xmlns:enc="http://www.w3.org/2001/04/xmlenc#">{files}</encryption>
+"""
+
+ENCRYPTED_FILE = """<enc:EncryptedData>
+  <enc:EncryptionMethod Algorithm="{algorithm}"/>
+  <enc:CipherData><enc:CipherReference URI="{uri}"/></enc:CipherData>
+</enc:EncryptedData>
+"""
+
+
 def nav_entry(title: str, target: str, children: str = "") -> str:
     """Return one entry of an EPUB 3 table of contents, with nested entries."""
     nested = f"<ol>{children}</ol>" if children else ""
@@ -79,6 +91,7 @@ def build_epub(
     title: str = "<dc:title>The Paper Garden</dc:title>",
     language: str = "<dc:language>en</dc:language>",
     stylesheets: dict[str, str] | None = None,
+    encrypted: dict[str, str] | None = None,
 ) -> Path:
     """Write an EPUB to `path` and return the path.
 
@@ -86,7 +99,9 @@ def build_epub(
     order. Content given as bytes becomes the whole file. `nav` and `ncx` hold
     the entries of the table of contents of that kind, which is left out when
     empty. The table of contents lies in its own folder, `OEBPS/toc/`, the text in
-    `OEBPS/text/` and the `stylesheets`, by file name, in `OEBPS/css/`.
+    `OEBPS/text/` and the `stylesheets`, by file name, in `OEBPS/css/`. `encrypted`
+    maps the path of each file that the EPUB declares as encrypted, as it is written
+    there, to the algorithm. The content of these files stays as it is.
     """
     toc_item = ""
     if ncx:
@@ -128,6 +143,14 @@ def build_epub(
             )
         for name, css in (stylesheets or {}).items():
             archive.writestr(f"OEBPS/css/{name}", css)
+        if encrypted:
+            files = "".join(
+                ENCRYPTED_FILE.format(uri=uri, algorithm=algorithm)
+                for uri, algorithm in encrypted.items()
+            )
+            archive.writestr(
+                "META-INF/encryption.xml", ENCRYPTION.format(files=files)
+            )
     return path
 
 
