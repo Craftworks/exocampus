@@ -50,6 +50,8 @@ To run the tests in one file quickly, use the host:
 uv run --locked pytest tests/test_source_add.py
 ```
 
+Tests run in several processes. To debug with `--pdb`, add `-n 0`, which runs them in one.
+
 To try a command without touching your real Exogram, run it through `scripts/sandbox`. It uses a separate Exogram and data directory in your temporary directory:
 
 ```sh
