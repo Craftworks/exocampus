@@ -123,12 +123,13 @@ def _describe_difference(epub: Path, difference: TextDifference) -> CuratorError
     """Return the error for a text that the conversion has changed."""
     return CuratorError(
         f"The converted text of {epub} does not match the EPUB. Nothing was written.\n"
-        f"The first difference is in {difference.epub_file} in the EPUB:\n"
-        f"  {difference.epub_text}\n"
-        f"The converted text in {difference.markdown_file or 'Markdown'} is:\n"
-        f"  {difference.markdown_text}\n"
-        "Exocampus cannot convert this place without changing its text. Look at the "
-        "place in the EPUB to find the cause."
+        f"The first difference is in {difference.epub.file} in the EPUB:\n"
+        f"  {difference.epub.text}\n"
+        f"The converted text in {difference.markdown.file or 'Markdown'} is:\n"
+        f"  {difference.markdown.text}\n"
+        "Exocampus cannot convert this place without changing its text. Look at it in "
+        "the EPUB, then correct the EPUB, or report how the place is marked up as a "
+        "bug in Exocampus."
     )
 
 

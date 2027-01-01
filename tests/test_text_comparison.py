@@ -6,7 +6,11 @@ import pytest
 from epub_builder import build_epub, nav_entry
 
 from exocampus.source.epub import read_epub
-from exocampus.source.text_comparison import TextDifference, find_text_difference
+from exocampus.source.text_comparison import (
+    TextDifference,
+    TextPlace,
+    find_text_difference,
+)
 
 
 def compare(
@@ -33,10 +37,10 @@ def test_missing_sentence_is_shown_with_its_surroundings(tmp_path: Path) -> None
     )
 
     assert difference is not None
-    assert difference.epub_file == "OEBPS/text/b.xhtml"
-    assert "Fold the paper. Cut it. Pour" in difference.epub_text
-    assert difference.markdown_file == "002.md"
-    assert "Fold the paper. Pour slowly." in difference.markdown_text
+    assert difference.epub.file == "OEBPS/text/b.xhtml"
+    assert "Fold the paper. Cut it. Pour" in difference.epub.text
+    assert difference.markdown.file == "002.md"
+    assert "Fold the paper. Pour slowly." in difference.markdown.text
 
 
 def test_text_that_the_book_does_not_contain_is_shown(tmp_path: Path) -> None:
@@ -45,16 +49,18 @@ def test_text_that_the_book_does_not_contain_is_shown(tmp_path: Path) -> None:
     )
 
     assert difference is not None
-    assert difference.epub_file == "OEBPS/text/a.xhtml"
-    assert difference.epub_text == "Fold."
-    assert difference.markdown_file == "002.md"
-    assert difference.markdown_text == "Fold. Printed nowhere."
+    assert difference.epub.file == "OEBPS/text/a.xhtml"
+    assert difference.epub.text == "Fold."
+    assert difference.markdown.file == "002.md"
+    assert difference.markdown.text == "Fold. Printed nowhere."
 
 
 def test_markdown_without_any_text_is_a_difference(tmp_path: Path) -> None:
     difference = compare(tmp_path, {"a.xhtml": "<p>Fold.</p>"})
 
-    assert difference == TextDifference("OEBPS/text/a.xhtml", "Fold.", "", "")
+    assert difference == TextDifference(
+        TextPlace("OEBPS/text/a.xhtml", "Fold."), TextPlace("", "")
+    )
 
 
 @pytest.mark.parametrize(
@@ -159,6 +165,8 @@ CODE = "<pre>\nif x:\n\n    y = <b>1</b>\n</pre>"
         ("<pre>  a\n\n</pre>", "```\n  a\n```\n"),
         ("<pre>a<br/>  b</pre>", "```\na  \n  b\n```\n"),
         ("<pre>\n</pre><p>a</p>", "a\n"),
+        ("<pre><div>a</div><div>  b</div>c</pre>", "```\na\n  b\nc\n```\n"),
+        ("<pre><div>a</div>\n<div>  b</div>\nc</pre>", "```\na\n  b\nc\n```\n"),
         (
             f"<table><tr><td>{CODE}</td><td>a</td></tr></table>",
             "<table><tr><td><pre>if x:&#10;&#10;    y = <b>1</b></pre></td>"
@@ -172,6 +180,8 @@ CODE = "<pre>\nif x:\n\n    y = <b>1</b>\n</pre>"
         "first line",
         "line break tag",
         "empty",
+        "blocks",
+        "blocks on lines of their own",
         "in an HTML table",
         "HTML",
     ],
@@ -206,8 +216,8 @@ def test_lost_indentation_is_visible_in_the_difference(tmp_path: Path) -> None:
     )
 
     assert difference is not None
-    assert r"Run this: \nif x:\n    y()" in difference.epub_text
-    assert r"Run this: \nif x:\ny()" in difference.markdown_text
+    assert r"Run this: \nif x:\n    y()" in difference.epub.text
+    assert r"Run this: \nif x:\ny()" in difference.markdown.text
 
 
 NOTE = (
@@ -216,7 +226,9 @@ NOTE = (
 )
 
 
-@pytest.mark.parametrize("number", ["1", "[1]", "*", "a", "注1", "Note 12", "¹²"])
+@pytest.mark.parametrize(
+    "number", ["1", "[1]", "*", "a", "注1", "Note 12", "¹²", "①", "iv", "1, 2"]
+)
 @pytest.mark.parametrize(
     "back",
     [
@@ -257,20 +269,24 @@ def test_lost_text_near_a_footnote_is_detected(tmp_path: Path, markdown: str) ->
     assert compare(tmp_path, {"a.xhtml": body}, markdown) is not None
 
 
+@pytest.mark.parametrize("text", ["moth", "Windows 11", "B2B", "紙", "ill"])
+def test_lost_words_that_open_a_note_are_detected(tmp_path: Path, text: str) -> None:
+    body = f'<p>A <a epub:type="noteref" href="#n">{text}</a> flies.</p>'
+
+    assert compare(tmp_path, {"a.xhtml": with_epub_types(body)}, "A flies.\n")
+
+
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param(
-            '<p>A <a epub:type="noteref" href="#n">moth</a> flies.</p>',
-            id="word that opens a note",
-        ),
-        pytest.param('<p>A <a href="#n">12</a> flies.</p>', id="link outside notes"),
+        '<p>A <a href="#n">12</a> flies.</p>',
+        '<p epub:type="footnote">A <a href="#n">Figure 12</a> flies.</p>',
+        '<p epub:type="footnote">A <a href="https://e.com/#n">12</a> flies.</p>',
     ],
+    ids=["outside notes", "words in a note", "link out of the book"],
 )
-def test_lost_text_of_a_link_is_detected(tmp_path: Path, body: str) -> None:
-    assert (
-        compare(tmp_path, {"a.xhtml": with_epub_types(body)}, "A flies.\n") is not None
-    )
+def test_lost_text_of_an_ordinary_link_is_detected(tmp_path: Path, body: str) -> None:
+    assert compare(tmp_path, {"a.xhtml": with_epub_types(body)}, "A flies.\n")
 
 
 def with_epub_types(body: str) -> bytes:

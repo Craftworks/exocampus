@@ -8,6 +8,7 @@ from enum import Enum, auto
 from html.entities import html5
 from html.parser import HTMLParser
 from itertools import islice, takewhile
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from xml.parsers import expat
 
@@ -19,7 +20,8 @@ from exocampus.source.epub import EPUB_TYPE, XHTML, Book
 
 # Their content is not text that a reader sees.
 _HIDDEN_TAGS = {f"{XHTML}script", f"{XHTML}style"}
-# A space after them keeps the text of an error readable.
+# They start a new line in code. Elsewhere, a space after them keeps the text of an
+# error readable.
 _LINE_TAGS = {XHTML + name for name in "dd div dt h1 h2 h3 h4 h5 h6 li p td th".split()}
 
 # Values of `epub:type` and `role`.
@@ -29,29 +31,38 @@ _NOTES = set(
     "footnote footnotes endnote endnotes rearnote rearnotes "
     "doc-footnote doc-endnote doc-endnotes".split()
 )
-# Such as "1", "[1]", "*", "a", "注1", "Note 1" and the arrow of a back link. Some
-# books open a note from a word of the sentence, which has to be kept.
-_NOTE_NUMBER = re.compile(r"\W*([^\W\d]*\W*[\d⁰¹²³⁴-⁹]+[^\W\d]?|\w)?\W*")
+# Such as "1", "[1]", "1, 2", "*", "a", "iv", "注1", "Note 1" and the arrow of a back
+# link. Some books open a note from a word of the sentence, which has to be kept.
+_NOTE_NUMBER = re.compile(
+    r"\W*(note|[訳原脚]?[注註])?"
+    r"[\W\d⁰¹²³⁴-⁹①-⑳]*"
+    r"([a-z]|(xl|l?x{0,3})(ix|iv|v?i{0,3}))?\W*",
+    re.IGNORECASE,
+)
 
 # How many characters an error shows before and after the first difference.
 _CONTEXT = 50
 
 
 @dataclass(frozen=True)
-class TextDifference:
-    """The first place where the Markdown does not hold the text of the book.
+class TextPlace:
+    """A place in a text, for showing it to the curator.
 
-    `epub_file` is the path in the EPUB of the file that holds the place, and
-    `epub_text` the text around it. `markdown_file` and `markdown_text` are the same
-    for the Markdown. A side that ends before the place gives its last file, and a
-    side without any text an empty file name. The texts are for showing: each is one
-    line.
+    `file` is the path in the EPUB or the name of the Markdown file, and `text` the
+    text around the place, on one line. A place after the end of the text is in the
+    last file. `file` is empty when there is no file at all.
     """
 
-    epub_file: str
-    epub_text: str
-    markdown_file: str
-    markdown_text: str
+    file: str
+    text: str
+
+
+@dataclass(frozen=True)
+class TextDifference:
+    """The first place where the Markdown does not hold the text of the book."""
+
+    epub: TextPlace
+    markdown: TextPlace
 
 
 def find_text_difference(
@@ -67,8 +78,9 @@ def find_text_difference(
     Whitespace and markup do not count, except that the lines and the indentation of
     preformatted code have to be the same. Footnote numbers and back links can be
     missing from the Markdown, where the book marks them with `epub:type` or `role`,
-    or links a number or sign inside a note that it marks. Alternative text of images
-    is not compared, and characters are compared as they are, without Unicode
+    or links a number or sign to a place in the book inside a note that it marks. A
+    number that is ordinary text at the start of a note has to stay. Alternative text
+    of images is not compared, and characters are compared as they are, without Unicode
     normalization.
     """
     epub = _read_epub_text(book)
@@ -77,7 +89,7 @@ def find_text_difference(
     if positions is None:
         return None
     return TextDifference(
-        *_show_place(epub, positions[0]), *_show_place(markdown, positions[1])
+        _show_place(epub, positions[0]), _show_place(markdown, positions[1])
     )
 
 
@@ -101,12 +113,21 @@ class _Kind(Enum):
     OPTIONAL_TEXT = auto()
 
 
+@dataclass(frozen=True)
+class _Run:
+    """The parts of a piece that is not complete yet."""
+
+    file: str
+    kind: _Kind
+    parts: list[str]
+
+
 class _TextCollector:
     """Joins the small parts in which a parser reports text into pieces."""
 
     def __init__(self) -> None:
         self._file = ""
-        self._runs: list[tuple[str, _Kind, list[str]]] = []
+        self._runs: list[_Run] = []
 
     def start_file(self, name: str) -> None:
         """Take the text from here on as ordinary text of the file `name`."""
@@ -115,28 +136,36 @@ class _TextCollector:
 
     def start(self, kind: _Kind) -> None:
         """Begin a new piece, to which all text from here on belongs."""
-        self._runs.append((self._file, kind, []))
+        self._runs.append(_Run(self._file, kind, []))
 
     @property
     def kind(self) -> _Kind:
         """The kind of the piece to which text is now added."""
-        return self._runs[-1][1]
+        return self._runs[-1].kind
 
     def add(self, text: str) -> None:
         """Add text. A file has been started before."""
-        self._runs[-1][2].append(text)
+        if text:
+            self._runs[-1].parts.append(text)
+
+    def break_line(self) -> None:
+        """Start a new line, unless the text of the piece is at the start of one."""
+        parts = self._runs[-1].parts
+        if parts and not parts[-1].endswith("\n"):
+            parts.append("\n")
 
     def get_pieces(self) -> list[_Piece]:
         """Return all text added so far, in order."""
         pieces = []
-        for file, kind, parts in self._runs:
-            text = "".join(parts)
-            if kind is _Kind.CODE:
+        for run in self._runs:
+            text = "".join(run.parts)
+            if run.kind is _Kind.CODE:
                 shown = compared = _normalize_code(text)
             else:
                 shown = re.sub(r"\s+", " ", text)
                 compared = shown.replace(" ", "")
-            pieces.append(_Piece(file, shown, compared, kind is _Kind.OPTIONAL_TEXT))
+            is_optional = run.kind is _Kind.OPTIONAL_TEXT
+            pieces.append(_Piece(run.file, shown, compared, is_optional))
         return pieces
 
 
@@ -154,8 +183,8 @@ def _read_epub_text(book: Book) -> list[_Piece]:
     for file in book.text_files:
         collector.start_file(file.name)
         body = _parse_xhtml(file.content).find(f"{XHTML}body")
-        if body is not None:
-            _collect_element(body, collector)
+        assert body is not None, "read_epub refuses a file without a body"
+        _collect_element(body, collector)
     return collector.get_pieces()
 
 
@@ -175,15 +204,22 @@ def _collect_element(
             kind = _Kind.OPTIONAL_TEXT
     if kind is not _Kind.TEXT:
         collector.start(kind)
+    elif collector.kind is _Kind.CODE and element.tag in _LINE_TAGS:
+        collector.break_line()
     collector.add(element.text or "")
     for child in element:
         _collect_element(child, collector, is_in_note)
-        collector.add(child.tail or "")
+        tail = child.tail or ""
+        if collector.kind is _Kind.CODE and child.tag in _LINE_TAGS:
+            # A line break that the file has here is the same one.
+            if tail and not tail.startswith("\n"):
+                collector.break_line()
+        collector.add(tail)
     if kind is not _Kind.TEXT:
         collector.start(_Kind.TEXT)
     elif element.tag == f"{XHTML}br":
         collector.add("\n")
-    elif element.tag in _LINE_TAGS:
+    elif element.tag in _LINE_TAGS and collector.kind is not _Kind.CODE:
         collector.add(" ")
 
 
@@ -193,8 +229,9 @@ def _is_note_link(
     """Tell whether the element is the number of a footnote or a link back to it."""
     if not types.isdisjoint(_BACK_LINKS):
         return True
-    is_link_in_note = is_in_note and element.get("href") is not None
-    if types.isdisjoint(_NOTE_REFERENCES) and not is_link_in_note:
+    href = element.get("href", "")
+    is_link_to_place = "#" in href and not urlsplit(href).scheme
+    if types.isdisjoint(_NOTE_REFERENCES) and not (is_in_note and is_link_to_place):
         return False
     return _NOTE_NUMBER.fullmatch("".join(element.itertext())) is not None
 
@@ -337,11 +374,8 @@ def _count_equal(text: str, markdown: str, start: int) -> int:
     return sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
 
 
-def _show_place(pieces: list[_Piece], position: int) -> tuple[str, str]:
-    """Return the file that holds a place in the compared text, and the text around it.
-
-    `position` counts the compared characters before the place.
-    """
+def _show_place(pieces: list[_Piece], position: int) -> TextPlace:
+    """Return the place that has `position` compared characters before it."""
     file = ""
     shown = ""
     place = None
@@ -355,7 +389,7 @@ def _show_place(pieces: list[_Piece], position: int) -> tuple[str, str]:
     if place is None:
         place = len(shown)
     around = shown[max(place - _CONTEXT, 0) : place + _CONTEXT].strip()
-    return file, around.replace("\n", r"\n").replace("\t", r"\t")
+    return TextPlace(file, around.replace("\n", r"\n").replace("\t", r"\t"))
 
 
 def _find_shown(piece: _Piece, position: int) -> int:

@@ -11,7 +11,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from html.entities import html5
 from pathlib import Path
-from typing import NamedTuple
 from urllib.parse import unquote
 
 from lxml import etree
@@ -40,7 +39,8 @@ class TocEntry:
     children: list[TocEntry]
 
 
-class TextFile(NamedTuple):
+@dataclass(frozen=True)
+class TextFile:
     """One XHTML file as the EPUB holds it: its path in the EPUB and its bytes."""
 
     name: str
