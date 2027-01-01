@@ -1,6 +1,7 @@
 """Reads an EPUB into a form that does not depend on how EPUBs are packaged."""
 
 import codecs
+import copy
 import io
 import posixpath
 import re
@@ -165,6 +166,9 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         document = archive.parse(name).find(f"{XHTML}body")
         if document is None:
             raise archive.error(f"{name} is in the reading order but has no text")
+        # A copy declares its namespaces itself. Without the declaration on <html>,
+        # lxml needs quadratic time to move the original into another tree.
+        document = copy.deepcopy(document)
         document.tag = f"{XHTML}div"
         body.append(document)
         targets[name, ""] = document

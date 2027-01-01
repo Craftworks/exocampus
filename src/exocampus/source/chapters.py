@@ -276,7 +276,9 @@ def _open_copy(original: etree._Element, copies: list[etree._Element]) -> None:
 
 def _append_text(element: etree._Element, text: str | None) -> None:
     """Add `text` after everything that `element` already holds."""
-    if len(element):
-        element[-1].tail = (element[-1].tail or "") + (text or "")
+    # Not `len(element)`, which counts all the children on every call.
+    last = next(element.iterchildren(reversed=True), None)
+    if last is not None:
+        last.tail = (last.tail or "") + (text or "")
     else:
         element.text = (element.text or "") + (text or "")

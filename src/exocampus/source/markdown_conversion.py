@@ -32,7 +32,9 @@ class _Converter(MarkdownConverter):
 def _convert(converter: MarkdownConverter, text: etree._Element) -> str:
     soup = BeautifulSoup(etree.tostring(text, encoding="unicode"), "xml")
     # Inline Markdown cannot span blocks: "**# Title**" is no longer a heading.
-    for inline in soup.find_all(_INLINE_TAGS):
-        if inline.find(_BLOCK_TAGS) is not None:
-            inline.unwrap()
+    # Start from the blocks: a search inside every inline element is far slower.
+    for block in soup.find_all(_BLOCK_TAGS):
+        for parent in list(block.parents):
+            if parent.name in _INLINE_TAGS:
+                parent.unwrap()
     return converter.convert_soup(soup).strip("\n") + "\n"
