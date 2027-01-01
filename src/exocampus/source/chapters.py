@@ -28,11 +28,14 @@ _IMAGE_TAGS = [f"{XHTML}img", "{http://www.w3.org/2000/svg}svg"]
 class ChapterFile:
     """The content of one chapter file.
 
-    `name` is the file name, such as `001.md`. `text` is an XHTML `<body>` that
-    shares nothing with the book it came from.
+    `name` is the file name, such as `001.md`. `title` is the title of the
+    table-of-contents entry that starts the file, which can be empty, or `None` for
+    the text before the first entry. `text` is an XHTML `<body>` that shares nothing
+    with the book it came from.
     """
 
     name: str
+    title: str | None
     text: etree._Element
 
 
@@ -56,12 +59,17 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
     """
     # Where entries share a start, the chapter comes first and then the outermost.
     entries = sorted(
-        ((level, _find_start(target)) for level, target in _list_targets(book.toc)),
+        (
+            (level, _find_start(target), title)
+            for level, target, title in _list_targets(book.toc)
+        ),
         key=lambda entry: (entry[0] != chapter_level, entry[0]),
     )
     levels: dict[etree._Element, int] = {}
-    for level, start in entries:
+    titles: dict[etree._Element, str] = {}
+    for level, start, title in entries:
         levels.setdefault(start, level)
+        titles.setdefault(start, title)
 
     copies = _divide(
         book.body, {start for start, level in levels.items() if level <= chapter_level}
@@ -71,7 +79,7 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
         for start, level in levels.items():
             _add_heading(copies[start], level, starts)
 
-    texts: list[etree._Element] = []
+    texts: list[tuple[str, etree._Element]] = []
     images: list[etree._Element] = []
     for original, copy in copies.items():
         file_level = levels.get(original)
@@ -81,25 +89,26 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
         if file_level == chapter_level or _has_text(text):
             text[:0] = images
             images = []
-            texts.append(text)
+            texts.append((titles[original], text))
         elif next(text.iter(*_IMAGE_TAGS), None) is not None:
             images.extend(text)
     before = copies[book.body]
-    (texts[-1] if texts else before).extend(images)
+    (texts[-1][1] if texts else before).extend(images)
 
-    files = [ChapterFile("000.md", before)] if _has_text(before) else []
+    files = [ChapterFile("000.md", None, before)] if _has_text(before) else []
     return files + [
-        ChapterFile(f"{number:03}.md", text) for number, text in enumerate(texts, 1)
+        ChapterFile(f"{number:03}.md", title, text)
+        for number, (title, text) in enumerate(texts, 1)
     ]
 
 
 def _list_targets(
     toc: list[TocEntry], level: int = 1
-) -> Iterator[tuple[int, etree._Element]]:
-    """Yield the level and the target of each entry that has a target."""
+) -> Iterator[tuple[int, etree._Element, str]]:
+    """Yield the level, the target and the title of each entry that has a target."""
     for entry in toc:
         if entry.target is not None:
-            yield level, entry.target
+            yield level, entry.target, entry.title
         yield from _list_targets(entry.children, level + 1)
 
 

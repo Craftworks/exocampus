@@ -7,7 +7,7 @@ PACKAGE = """<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="id">urn:invented</dc:identifier>
-    <dc:title>The Paper Garden</dc:title>
+    {title}
     {language}
   </metadata>
   <manifest>
@@ -76,6 +76,7 @@ def build_epub(
     *,
     nav: str = "",
     ncx: str = "",
+    title: str = "<dc:title>The Paper Garden</dc:title>",
     language: str = "<dc:language>en</dc:language>",
 ) -> Path:
     """Write an EPUB to `path` and return the path.
@@ -98,6 +99,7 @@ def build_epub(
             'media-type="application/xhtml+xml"/>'
         )
     package = PACKAGE.format(
+        title=title,
         language=language,
         toc_item=toc_item,
         spine_toc=' toc="ncx"' if ncx else "",

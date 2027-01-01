@@ -1,5 +1,8 @@
 """Fixtures shared by the tests of the `exocampus` command."""
 
+import os
+import pty
+import select
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -37,18 +40,76 @@ class Host:
 
         `env` replaces the XDG variables. `HOME` is always the temporary home.
         """
-        xdg = {
-            "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
-            "XDG_DATA_HOME": str(self.home / "xdg-data"),
-        }
         return subprocess.run(
             [EXOCAMPUS, *arguments],
-            env={"HOME": str(self.home), **(xdg if env is None else env)},
+            env={"HOME": str(self.home), **(self._xdg if env is None else env)},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=30,
         )
+
+    def run_in_terminal(
+        self, *arguments: str, typed: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the installed command in a terminal in which the curator types `typed`.
+
+        `stderr` of the result is what the terminal shows, including what is typed.
+        `stdout` goes to a pipe instead, so that a test can tell the two apart.
+        Fails when the command waits for more input than `typed`.
+        """
+        terminal, command_side = pty.openpty()
+        try:
+            with subprocess.Popen(
+                [EXOCAMPUS, *arguments],
+                env={"HOME": str(self.home), **self._xdg},
+                stdin=command_side,
+                stdout=subprocess.PIPE,
+                stderr=command_side,
+                text=True,
+            ) as process:
+                os.close(command_side)
+                os.write(terminal, typed.encode())
+                shown = b""
+                while part := _read_terminal(terminal):
+                    shown += part
+                if process.poll() is None and not _ends_soon(process):
+                    process.kill()
+                    pytest.fail(f"The command did not end:\n{shown.decode()}")
+                stdout, _ = process.communicate()
+        finally:
+            os.close(terminal)
+        return subprocess.CompletedProcess(
+            process.args,
+            process.returncode,
+            stdout,
+            shown.decode().replace("\r\n", "\n"),
+        )
+
+    @property
+    def _xdg(self) -> dict[str, str]:
+        return {
+            "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
+            "XDG_DATA_HOME": str(self.home / "xdg-data"),
+        }
+
+
+def _read_terminal(terminal: int) -> bytes:
+    """Return the next output, or nothing at its end or after 10 silent seconds."""
+    if not select.select([terminal], [], [], 10)[0]:
+        return b""
+    try:
+        return os.read(terminal, 65536)
+    except OSError:  # Linux reports the end of the output as an error.
+        return b""
+
+
+def _ends_soon(process: subprocess.Popen[str]) -> bool:
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
 
 
 @pytest.fixture

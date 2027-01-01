@@ -42,26 +42,32 @@ class TocEntry:
 class Book:
     """The content of an EPUB.
 
-    `epub` is the EPUB file itself, byte for byte. `language` is the first
-    language that the EPUB states, as it is written there. `toc` holds the
+    `epub` is the EPUB file itself, byte for byte. `title` is the first title that
+    the EPUB states, on one line, and empty when it states none. `language` is the
+    first language that the EPUB states, as it is written there. `toc` holds the
     outermost entries, and at least one entry in it has a target. `body` is one
     XHTML `<body>` with the text in reading order: each child is a `<div>` with
     the content of one file. It holds no comments or processing instructions.
     """
 
     epub: bytes
+    title: str
     language: str
     toc: list[TocEntry]
     body: etree._Element
 
     @property
-    def toc_levels(self) -> int:
-        """The number of levels in the table of contents, at least 1."""
-        return _count_levels(self.toc)
+    def toc_level_sizes(self) -> list[int]:
+        """The number of entries at each level of the table of contents.
 
-
-def _count_levels(entries: list[TocEntry]) -> int:
-    return max((1 + _count_levels(entry.children) for entry in entries), default=0)
+        The outermost level comes first. There is at least one level.
+        """
+        sizes = []
+        entries = self.toc
+        while entries:
+            sizes.append(len(entries))
+            entries = [child for entry in entries for child in entry.children]
+        return sizes
 
 
 def read_epub(path: Path) -> Book:
@@ -148,6 +154,8 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
     if not language:
         raise archive.error("it does not state its language")
 
+    title = _read_title(package.find(f".//{_DUBLIN_CORE}title"))
+
     items = {
         item.get("id"): item for item in package.iterfind(f".//{_PACKAGE}item")
     }
@@ -194,7 +202,9 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         links = read_links(archive.parse(name))
         toc = [_locate(archive, name, link, targets) for link in links]
         if any(_points_to_text(entry) for entry in toc):
-            return Book(epub=epub, language=language, toc=toc, body=body)
+            return Book(
+                epub=epub, title=title, language=language, toc=toc, body=body
+            )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
     )
