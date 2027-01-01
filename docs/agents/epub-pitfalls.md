@@ -27,6 +27,10 @@ The library behaviour was checked with lxml 6.2.1, beautifulsoup4 4.15.0, markdo
 
 - **Whitespace in code:** `BeautifulSoup(text, "xml")` shortens a text node in `<pre>` that holds only whitespace, which removes the indentation before a tag. Pass `preserve_whitespace_tags={"pre"}`.
 - **Emphasis next to punctuation:** CommonMark does not read `a**.x.**b` or `これは**「重要」**です` as bold. Write `<strong>` or `<em>` where the Markdown form would not be read as emphasis.
+- **Emphasis inside emphasis:** in `**a*b*c**` and similar text, Markdown can take a sign that should open the inner emphasis for one that closes the outer. Write the inner one as a tag when the sign stands between two letters or two punctuation characters.
+- **Several `<br/>` in a row:** two line breaks in Markdown form a blank line, which ends the paragraph and any emphasis around it. So does one `<br/>` with a line break after it in the file.
+- **Code next to code:** the backticks of `<code>a</code><code>b</code>` run together. Put an empty HTML comment between them.
+- **Rows longer than the header:** a GitHub table drops the cells beyond its header row. Make the header as wide as the longest row.
 - **Blank lines in HTML:** a blank line ends most HTML blocks in CommonMark, so code inside a table kept as HTML falls out of it. Write the line breaks in that code as `&#10;`.
 - **Angle brackets in ordinary text:** by default `markdownify` turns `&lt;T&gt;` into `<T>`, which Markdown reads as a tag. Pass `escape_misc=True`.
 - **Defaults of `markdownify`:** each of these needs an override.
@@ -35,6 +39,7 @@ The library behaviour was checked with lxml 6.2.1, beautifulsoup4 4.15.0, markdo
   |---|---|
   | `<q>` | Adds `"` around the text, which the book does not contain |
   | `<sup>`, `<ruby>`, `<strike>` | Drops the tag and keeps the text |
+  | `<dl>` | Writes `: `, which GitHub shows as text |
   | `<pre>` that contains a line of three backticks | Writes a fence of three backticks, which that line closes |
   | A pipe character in code inside a table | Leaves it unescaped, which splits the cell |
   | Image in a heading or table cell | Keeps only the alternative text |

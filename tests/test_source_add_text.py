@@ -571,8 +571,8 @@ def test_encoded_number_sign_belongs_to_the_file_name(
         ("<p>one<br/></p><p><br/></p><p>two</p>", "one\n\ntwo\n"),
         ("<p><b><br/></b>x</p>", "x\n"),
         ('<a href="b.xhtml"><h1>Paper</h1></a><p>x</p>', "# Paper\n\nx\n"),
-        ("<b><i><h2>Paper</h2></i></b>", "## Paper\n"),
-        ("<b><p>one</p><p>two</p></b>", "one\n\ntwo\n"),
+        ("<b><i><h2>Paper</h2></i></b>", "## ***Paper***\n"),
+        ("<b><p>one</p><p>two</p></b>", "**one**\n\n**two**\n"),
         ("<h6>Deep</h6><p>紙の庭。</p>", "###### Deep\n\n紙の庭。\n"),
     ],
 )

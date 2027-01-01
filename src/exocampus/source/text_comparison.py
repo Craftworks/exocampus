@@ -126,6 +126,7 @@ class _TextCollector:
     def __init__(self) -> None:
         self._file = ""
         self._runs: list[_Run] = []
+        self._is_line_over = False
 
     def start_file(self, name: str) -> None:
         """Take the text from here on as ordinary text of the file `name`."""
@@ -135,6 +136,7 @@ class _TextCollector:
     def start(self, kind: _Kind) -> None:
         """Begin a new piece, to which all text from here on belongs."""
         self._runs.append(_Run(self._file, kind, []))
+        self._is_line_over = False
 
     @property
     def kind(self) -> _Kind:
@@ -143,14 +145,22 @@ class _TextCollector:
 
     def add(self, text: str) -> None:
         """Add text. A file has been started before."""
-        if text:
-            self._runs[-1].parts.append(text)
+        if not text:
+            return
+        if self._is_line_over and not text.startswith("\n"):
+            self.break_line()
+        self._is_line_over = False
+        self._runs[-1].parts.append(text)
 
     def break_line(self) -> None:
         """Start a new line, unless the text of the piece is at the start of one."""
         parts = self._runs[-1].parts
         if parts and not parts[-1].endswith("\n"):
             parts.append("\n")
+
+    def end_line(self) -> None:
+        """Start a new line before the next text, unless that begins with one."""
+        self._is_line_over = True
 
     def get_pieces(self) -> list[_Piece]:
         """Return all text added so far, in order."""
@@ -207,12 +217,9 @@ def _collect_element(
     collector.add(element.text or "")
     for child in element:
         _collect_element(child, collector, is_in_note)
-        tail = child.tail or ""
         if collector.kind is _Kind.CODE and child.tag in LINE_TAGS:
-            # A line break that the file has here is the same one.
-            if tail and not tail.startswith("\n"):
-                collector.break_line()
-        collector.add(tail)
+            collector.end_line()
+        collector.add(child.tail or "")
     if kind is not _Kind.TEXT:
         collector.start(_Kind.TEXT)
     elif element.tag == f"{XHTML}br":
