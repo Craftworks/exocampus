@@ -3,6 +3,7 @@
 import codecs
 import copy
 import io
+import itertools
 import re
 import zipfile
 import zlib
@@ -37,8 +38,8 @@ _LINK_ATTRIBUTES = ("href", "src", XLINK_HREF)
 class TocEntry:
     """One table-of-contents entry.
 
-    `target` is the element of `Book.body` that the entry points to, or `None`
-    when the entry has no link.
+    `target` is the element of `Book.body` that the entry points to, or `None` when
+    the entry has no link, or holds other entries and links to a missing file.
     """
 
     title: str
@@ -71,7 +72,9 @@ class Book:
     lead to it, separated by spaces, so the target of a link has that address in its
     `id`. Where the book gives several elements the same address, it means the first.
     `text_files` holds the files that `body` was read from, in the same order, for
-    checking that reading them lost no text.
+    checking that reading them lost no text. `warnings` holds a sentence or more for
+    the curator about each flaw that did not prevent reading the book, such as an
+    entry left out of `toc` because its file is missing.
     """
 
     epub: bytes
@@ -81,6 +84,7 @@ class Book:
     toc: list[TocEntry]
     body: etree._Element
     text_files: list[TextFile]
+    warnings: list[str]
 
     @property
     def toc_level_sizes(self) -> list[int]:
@@ -154,7 +158,11 @@ class _Archive:
 
     def read_if_present(self, name: str) -> bytes | None:
         """Return the content of the file `name`, or `None` when there is none."""
-        return self.read(name) if name in self.archive.NameToInfo else None
+        return self.read(name) if self.has(name) else None
+
+    def has(self, name: str) -> bool:
+        """Tell whether the EPUB has a file `name`."""
+        return name in self.archive.NameToInfo
 
     def parse_content(self, file: TextFile) -> etree._Element:
         """Return the root element of an XML file that is already read."""
@@ -233,6 +241,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
 
     body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
     text_files: list[TextFile] = []
+    # By address, in reading order.
     targets: dict[str, etree._Element] = {}
     strikethrough = StrikethroughReader(archive.read_if_present)
     for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
@@ -283,8 +292,11 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
     ]
     for name, read_links in tocs:
         links = read_links(archive.parse(name))
-        toc = [_locate(archive, name, link, targets) for link in links]
-        if any(_points_to_text(entry) for entry in toc):
+        warnings: list[str] = []
+        toc = _locate_entries(archive, name, links, targets, warnings)
+        places = list(_list_places(toc))
+        if places:
+            warnings.extend(_check_order(places, targets))
             return Book(
                 epub=epub,
                 title=divide_title(title, body),
@@ -293,6 +305,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
                 toc=toc,
                 body=body,
                 text_files=text_files,
+                warnings=warnings,
             )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
@@ -363,23 +376,74 @@ def _read_title(label: etree._Element | None) -> str:
     return " ".join("".join(label.itertext()).split()) if label is not None else ""
 
 
-def _locate(
+def _locate_entries(
     archive: _Archive,
     toc_name: str,
-    link: _Link,
+    links: list[_Link],
     targets: dict[str, etree._Element],
-) -> TocEntry:
-    target = None
-    if link.href is not None:
-        target = targets.get(write_address(*resolve_link(toc_name, link.href)))
-        if target is None:
-            raise archive.error(
-                f'the entry "{link.title}" of its table of contents points to '
-                f"{link.href}, which is not in its text"
+    warnings: list[str],
+) -> list[TocEntry]:
+    """Return the entries with their targets, and add to `warnings` what is left out.
+
+    An entry for a missing file is left out. When it holds other entries, it stays
+    without a target instead, so that they keep their level. An entry for a file that
+    exists, but not for a place in the text, is an error: leaving it out would hide
+    that a chapter is not divided, or that its text is not read.
+    """
+    entries = []
+    for link in links:
+        target = None
+        is_lost = False
+        if link.href is not None:
+            name, fragment = resolve_link(toc_name, link.href)
+            target = targets.get(write_address(name, fragment))
+            if target is None:
+                if archive.has(name):
+                    is_read = write_address(name) in targets
+                    raise archive.error(
+                        f'the table-of-contents entry "{link.title}" points to '
+                        f"{link.href}, but {name} "
+                        + (
+                            f"has no anchor {fragment}"
+                            if is_read
+                            else "is not in the reading order"
+                        )
+                    )
+                is_lost = True
+                warnings.append(
+                    f'The table-of-contents entry "{link.title}" is left out, because '
+                    f"it points to {link.href}, which is not a file in the EPUB."
+                )
+        children = _locate_entries(
+            archive, toc_name, link.children, targets, warnings
+        )
+        if children or not is_lost:
+            entries.append(TocEntry(link.title, target, children))
+    return entries
+
+
+def _list_places(toc: list[TocEntry]) -> Iterator[tuple[str, etree._Element]]:
+    """Yield the title and the target of each entry that has one, from top to bottom."""
+    for entry in toc:
+        if entry.target is not None:
+            yield entry.title, entry.target
+        yield from _list_places(entry.children)
+
+
+def _check_order(
+    places: list[tuple[str, etree._Element]], targets: dict[str, etree._Element]
+) -> Iterator[str]:
+    """Yield a warning when the entries are not in reading order.
+
+    `places` is what `_list_places` yields, and `targets` holds all targets in
+    reading order. The warning names the first two neighbours in the wrong order.
+    """
+    positions = {element: number for number, element in enumerate(targets.values())}
+    for (title, target), (next_title, next_target) in itertools.pairwise(places):
+        if positions[next_target] < positions[target]:
+            yield (
+                "The table of contents does not follow the reading order: it lists "
+                f'"{title}" before "{next_title}", which comes earlier in the text. '
+                "The chapter files are in reading order."
             )
-    children = [_locate(archive, toc_name, child, targets) for child in link.children]
-    return TocEntry(link.title, target, children)
-
-
-def _points_to_text(entry: TocEntry) -> bool:
-    return entry.target is not None or any(map(_points_to_text, entry.children))
+            return
