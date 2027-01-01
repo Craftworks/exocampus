@@ -6,21 +6,10 @@ from typing import NamedTuple
 
 from lxml import etree
 
-from exocampus.source.epub import XHTML, Book, TocEntry
+from exocampus.source.epub import Book, TocEntry
+from exocampus.source.xhtml import BLOCK_TAGS, HEADING_TAGS, XHTML
 
-_HEADING_TAGS = [f"{XHTML}h{level}" for level in range(1, 7)]
-_LINE_TAGS = [f"{XHTML}p", *_HEADING_TAGS]
-_BLOCK_TAGS = {
-    *_LINE_TAGS,
-    *(
-        XHTML + name
-        for name in (
-            "address article aside blockquote body caption center dd details div dl dt "
-            "fieldset figcaption figure footer form header hgroup hr li main nav ol "
-            "pre section summary table tbody td tfoot th thead tr ul"
-        ).split()
-    ),
-}
+_LINE_TAGS = [f"{XHTML}p", *HEADING_TAGS]
 _IMAGE_TAGS = [f"{XHTML}img", "{http://www.w3.org/2000/svg}svg"]
 
 
@@ -74,7 +63,7 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
     copies = _divide(
         book.body, {start for start, level in levels.items() if level <= chapter_level}
     )
-    if next(book.body.iter(*_HEADING_TAGS), None) is None:
+    if next(book.body.iter(*HEADING_TAGS), None) is None:
         starts = {copies[start] for start in levels}
         for start, level in levels.items():
             _add_heading(copies[start], level, starts)
@@ -196,12 +185,12 @@ def _add_heading(
     if found.is_tail:
         block, first = _get_position(block)
         first += 1
-    while block.tag not in _BLOCK_TAGS:
+    while block.tag not in BLOCK_TAGS:
         block, first = _get_position(block)
     end = first
-    while first > 0 and block[first - 1].tag not in _BLOCK_TAGS:
+    while first > 0 and block[first - 1].tag not in BLOCK_TAGS:
         first -= 1
-    while end < len(block) and block[end].tag not in _BLOCK_TAGS:
+    while end < len(block) and block[end].tag not in BLOCK_TAGS:
         end += 1
 
     # The line begins before the entry when its own first text is another one.
@@ -211,10 +200,10 @@ def _add_heading(
     if (leading if leading.is_visible() else _find_text(block[first])) != found:
         return
 
-    tag = _HEADING_TAGS[min(level, len(_HEADING_TAGS)) - 1]
+    tag = HEADING_TAGS[min(level, len(HEADING_TAGS)) - 1]
     if block.tag == f"{XHTML}p":
         block.tag = tag
-    elif block.tag not in (f"{XHTML}pre", *_HEADING_TAGS):
+    elif block.tag not in (f"{XHTML}pre", *HEADING_TAGS):
         # Other blocks have a meaning of their own, or hold further blocks.
         heading = block.makeelement(tag, nsmap=block.nsmap)
         if first > 0:

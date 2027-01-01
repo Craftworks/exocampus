@@ -16,13 +16,11 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
-from exocampus.source.epub import EPUB_TYPE, XHTML, Book
+from exocampus.source.epub import EPUB_TYPE, Book
+from exocampus.source.xhtml import LINE_TAGS, XHTML
 
 # Their content is not text that a reader sees.
 _HIDDEN_TAGS = {f"{XHTML}script", f"{XHTML}style"}
-# They start a new line in code. Elsewhere, a space after them keeps the text of an
-# error readable.
-_LINE_TAGS = {XHTML + name for name in "dd div dt h1 h2 h3 h4 h5 h6 li p td th".split()}
 
 # Values of `epub:type` and `role`.
 _NOTE_REFERENCES = {"noteref", "doc-noteref"}
@@ -204,13 +202,13 @@ def _collect_element(
             kind = _Kind.OPTIONAL_TEXT
     if kind is not _Kind.TEXT:
         collector.start(kind)
-    elif collector.kind is _Kind.CODE and element.tag in _LINE_TAGS:
+    elif collector.kind is _Kind.CODE and element.tag in LINE_TAGS:
         collector.break_line()
     collector.add(element.text or "")
     for child in element:
         _collect_element(child, collector, is_in_note)
         tail = child.tail or ""
-        if collector.kind is _Kind.CODE and child.tag in _LINE_TAGS:
+        if collector.kind is _Kind.CODE and child.tag in LINE_TAGS:
             # A line break that the file has here is the same one.
             if tail and not tail.startswith("\n"):
                 collector.break_line()
@@ -219,7 +217,8 @@ def _collect_element(
         collector.start(_Kind.TEXT)
     elif element.tag == f"{XHTML}br":
         collector.add("\n")
-    elif element.tag in _LINE_TAGS and collector.kind is not _Kind.CODE:
+    elif element.tag in LINE_TAGS and collector.kind is not _Kind.CODE:
+        # Keeps the text of an error readable.
         collector.add(" ")
 
 
