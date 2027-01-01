@@ -2,7 +2,11 @@
 
 import re
 from collections.abc import Set
+from xml.etree import ElementTree
 
+from lxml import etree
+
+from exocampus.source.epub import EPUB_TYPE
 from exocampus.source.xhtml import is_link_in_book
 
 # Values of `epub:type` and `role`.
@@ -20,6 +24,11 @@ _NOTE_NUMBER = re.compile(
     r"([a-z]|(xl|l?x{0,3})(ix|iv|v?i{0,3}))?\W*",
     re.IGNORECASE,
 )
+
+
+def read_types(element: etree._Element | ElementTree.Element) -> set[str]:
+    """Return the values of `epub:type` and `role` of an element."""
+    return set(f"{element.get(EPUB_TYPE, '')} {element.get('role', '')}".split())
 
 
 def is_note_link(types: Set[str], href: str, text: str, *, is_in_note: bool) -> bool:

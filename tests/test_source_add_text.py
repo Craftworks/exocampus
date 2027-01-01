@@ -421,6 +421,7 @@ def test_links_lead_to_the_chapter_file_with_their_target(
         "b.xhtml#two": "place",
         "b%2Exhtml#name": "name",
         "b.xhtml#end": "before a cut",
+        "b.xhtml#last": "end of a paragraph",
         "#here": "same file",
         "": "empty",
         "b.xhtml#lost": "lost",
@@ -434,7 +435,7 @@ def test_links_lead_to_the_chapter_file_with_their_target(
             + "".join(
                 f'<p><a href="{href}">{text}</a></p>' for href, text in links.items()
             ),
-            "b.xhtml": '<section><h1>B</h1><p>x <a name="name"></a>y</p><a id="end"></a>'
+            "b.xhtml": '<section><h1>B</h1><p>x <a name="name"></a>y<i id="last"></i></p><a id="end"></a>'
             '<h1 id="two">C</h1><p>z</p></section>',
         },
         ONE_CHAPTER
@@ -447,6 +448,7 @@ def test_links_lead_to_the_chapter_file_with_their_target(
         "[place](003.md)",
         "[name](002.md)",
         "[before a cut](003.md)",
+        "[end of a paragraph](002.md)",
         "same file",
         "empty",
         "lost",

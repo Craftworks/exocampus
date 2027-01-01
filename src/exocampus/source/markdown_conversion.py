@@ -12,13 +12,13 @@ from markdownify import ATX, MarkdownConverter
 
 from exocampus.source.chapters import ChapterFile
 from exocampus.source.emphasis import Emphasis, mark_emphasis, write_emphasis
-from exocampus.source.epub import EPUB_TYPE
 from exocampus.source.footnotes import (
     NOTE_NUMBER,
-    NOTE_REFERENCE,
+    REFERENCE_TAG,
     TYPES,
     connect_links,
 )
+from exocampus.source.note_markup import read_types
 from exocampus.source.xhtml import (
     BLOCK_NAMES,
     BLOCK_TAGS,
@@ -114,19 +114,30 @@ def _locate_addresses(chapter_files: list[ChapterFile]) -> dict[str, str]:
 
     The place is where the next text or image is. The element itself can end the file
     before, or be there only as an empty copy, when a chapter starts directly after it.
+    But a place after the text of a paragraph belongs to that paragraph.
     """
     files: dict[str, str] = {}
     pending: list[str] = []
     for file in chapter_files:
+        # For each open paragraph, heading, list item and so on: whether it has content.
+        has_content: list[bool] = []
         for event, element in etree.iterwalk(file.text, events=("start", "end")):
+            is_line = element.tag in LINE_TAGS and element.tag != f"{XHTML}div"
             text = element.tail
             if event == "start":
                 text = element.text
                 pending += element.get("id", "").split()
-            if pending and ((text and text.strip()) or element.tag in IMAGE_TAGS):
-                for address in pending:
-                    files.setdefault(address, file.name)
-                pending.clear()
+                if is_line:
+                    has_content.append(False)
+            elif is_line:
+                has_content.pop()
+            if (text and text.strip()) or element.tag in IMAGE_TAGS:
+                has_content = [True] * len(has_content)
+            elif not (has_content and has_content[-1]):
+                continue
+            for address in pending:
+                files.setdefault(address, file.name)
+            pending.clear()
     for address in pending:
         files.setdefault(address, chapter_files[-1].name)
     return files
@@ -179,8 +190,16 @@ def _simplify(text: etree._Element) -> etree._Element:
         source, alternative = image.get("src", ""), image.get("alt", "")
         image.attrib.clear()
         image.attrib.update({"src": source, "alt": alternative})
-    for link in body.iter(f"{XHTML}a"):
-        if link.get("href") is None or has_block(link):
+    links = list(body.iter(f"{XHTML}a"))
+    for link in links:
+        if link.get("href") is None:
+            link.tag = f"{XHTML}span"
+    for link in links:
+        if link.get("href") is not None and has_block(link):
+            wrap_inline_content(link, f"{XHTML}a")
+            for part in link.iterdescendants(f"{XHTML}a"):
+                if not part.attrib:
+                    part.attrib.update(link.attrib)
             link.tag = f"{XHTML}span"
     for code in body.iter(f"{XHTML}pre"):
         _write_code_lines(code)
@@ -190,8 +209,8 @@ def _simplify(text: etree._Element) -> etree._Element:
     etree.strip_tags(body, *_PLAIN)
     for element in body.iter(f"{XHTML}*", f"{_MATHML}*"):
         element.tag = etree.QName(element).localname
-        if types := f"{element.get(EPUB_TYPE, '')} {element.get('role', '')}".strip():
-            element.set(TYPES, types)
+        if types := read_types(element):
+            element.set(TYPES, " ".join(sorted(types)))
         for name in list(element.attrib):
             if str(name).startswith("{"):
                 del element.attrib[name]
@@ -200,10 +219,28 @@ def _simplify(text: etree._Element) -> etree._Element:
 
 
 def _move_ids_to_blocks(body: etree._Element) -> None:
+    """Give the `id` of each inline element to the block that it is in.
+
+    An empty element directly before a block marks that block instead.
+    """
     for element in body.iter(etree.Element):
         if element.tag not in BLOCK_TAGS and (names := element.attrib.pop("id", "")):
-            block = next(element.iterancestors(*BLOCK_TAGS))
+            block = _find_following_block(element)
+            if block is None:
+                block = next(element.iterancestors(*BLOCK_TAGS))
             block.set("id", f"{block.get('id', '')} {names}".strip())
+
+
+def _find_following_block(element: etree._Element) -> etree._Element | None:
+    """Return the block after an element when nothing visible comes before it."""
+    following: etree._Element | None = element
+    while following is not None and following.tag not in BLOCK_TAGS:
+        is_image = next(following.iter(*IMAGE_TAGS), None) is not None
+        text = "".join(following.itertext()) + (following.tail or "")
+        if is_image or text.strip():
+            return None
+        following = following.getnext()
+    return following
 
 
 def _write_code_lines(code: etree._Element) -> None:
@@ -252,20 +289,24 @@ def _write_code_lines(code: etree._Element) -> None:
 
 
 class _Converter(MarkdownConverter):
-    """Converts what `_simplify` returns. The result holds marks for emphasis."""
+    """Converts what `_simplify` returns, after `connect_links`.
+
+    The result holds marks for emphasis, and the characters defined above for the ends
+    of code and footnote references and the starts of links. `_convert` replaces them.
+    """
 
     def process_tag(self, node: Tag, parent_tags: set[str] | None = None) -> str:
         """Convert an element. Those here are not made from converted children."""
         parents = parent_tags or set()
+        if _is_html_block(node):
+            return _write_html_block(node)
         if node.name == "table":
             return self._convert_table(node, parents)
-        if node.name == "dl" or _has_special_numbers(node):
-            return _write_html_block(node)
         if node.name == "pre":
             return _convert_code_block(node)
         if node.name in _CODE:
             return self._convert_inline_code(node, parents)
-        if node.name == NOTE_REFERENCE:
+        if node.name == REFERENCE_TAG:
             return _write_note_reference(node)
         if node.name in _HTML_ONLY:
             return self._write_inline_html(node)
@@ -311,6 +352,10 @@ class _Converter(MarkdownConverter):
         """Leave out the quotation marks, which the book does not contain."""
         return text
 
+    def convert_video(self, el: Tag, text: str, parent_tags: set[str]) -> str:
+        """Keep only the text. The default makes it a link, which cannot hold blocks."""
+        return text
+
     def convert_br(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         """Keep a line break in a table cell, which has to be one line of Markdown."""
         if not parent_tags.isdisjoint(("td", "th")):
@@ -334,9 +379,6 @@ class _Converter(MarkdownConverter):
 
     def _convert_table(self, table: Tag, parents: set[str]) -> str:
         rows = _list_rows(table)
-        if not _fits_in_markdown(rows):
-            return _write_html_block(table)
-
         parents = parents | {"table"}
         lines = [[self.process_tag(cell, parents) for cell in row] for row in rows]
         head = rows[0][0].find_parent("thead")
@@ -386,9 +428,15 @@ def _write_note_reference(reference: Tag) -> str:
 
 def _hides_footnotes(element: Tag) -> bool:
     """Tell whether Markdown reads no footnotes in the form that an element gets."""
+    return element.name in ("pre", *_CODE) or _is_html_block(element)
+
+
+def _is_html_block(element: Tag) -> bool:
+    """Tell whether an element stays as an HTML block, whatever is inside it."""
     if element.name == "table":
-        return not _fits_in_markdown(_list_rows(element))
-    return element.name in ("dl", "pre", *_CODE) or _has_special_numbers(element)
+        rows = _list_rows(element)
+        return not rows or not all(_fits_on_line(cell) for row in rows for cell in row)
+    return element.name == "dl" or _has_special_numbers(element)
 
 
 def _has_special_numbers(element: Tag) -> bool:
@@ -430,7 +478,7 @@ def _write_html_block(element: Tag) -> str:
 
 def _write_html(element: Tag, write_text: Callable[[PageElement], str]) -> str:
     """Return the element as HTML on one line, except for what `write_text` returns."""
-    if element.name == NOTE_REFERENCE:
+    if element.name == REFERENCE_TAG:
         return _write_note_reference(element)
     name = "code" if element.name == "tt" else element.name
     attributes = "".join(
@@ -457,7 +505,7 @@ def _has_content(element: Tag) -> bool:
     """Tell whether an element shows anything."""
     return (
         bool(element.get_text().strip())
-        or element.find(["img", NOTE_REFERENCE]) is not None
+        or element.find(["img", REFERENCE_TAG]) is not None
     )
 
 
@@ -475,10 +523,6 @@ def _list_rows(table: Tag) -> list[list[Tag]]:
             if cells := row.find_all(["td", "th"], recursive=False):
                 rows.append(list(cells))
     return rows
-
-
-def _fits_in_markdown(rows: list[list[Tag]]) -> bool:
-    return bool(rows) and all(_fits_on_line(cell) for row in rows for cell in row)
 
 
 def _fits_on_line(cell: Tag) -> bool:

@@ -242,6 +242,11 @@ def test_table(body: str, markdown: str) -> None:
         ('a<figure><img src="a.png" alt=""/><figcaption>b</figcaption></figure>c',
          "a\n\n![](a.png)\n\nb\n\nc"),
         ("<aside>a</aside><aside>b</aside>", "a\n\nb"),
+        ('<video src="a.mp4"><source src="b.mp4"/><p>b</p></video>', "b"),
+        ('<p>a <video src="a.mp4">b</video></p>', "a b"),
+        ('<p>a</p><video src="a.mp4"></video>', "a"),
+        ('<a href="https://example.com/"><h2>a <a id="x">b</a></h2><p>c</p></a>',
+         "## [a b](https://example.com/)\n\n[c](https://example.com/)"),
     ],
 )  # fmt: skip
 def test_image_and_address(body: str, markdown: str) -> None:
@@ -282,8 +287,7 @@ NOTE = '<aside epub:type="footnote" id="a#n1">b</aside>'
             id="word that opens the note",
         ),
         pytest.param(
-            f"<p>a{refer('<img src=&quot;1.png&quot;/>'.replace('&quot;', chr(34)))}</p>"
-            f"{NOTE}",
+            "<p>a" + refer('<img src="1.png"/>') + f"</p>{NOTE}",
             "a![](1.png)[^1]\n\n[^1]: b",
             id="image that opens the note",
         ),
@@ -346,6 +350,19 @@ NOTE = '<aside epub:type="footnote" id="a#n1">b</aside>'
             f'<p>a{refer()}</p><p><span><a id="a#n1"></a>1</span>. b</p>',
             "a[^1]\n\n[^1]: 1\\. b",
             id="note without a mark of its own",
+        ),
+        pytest.param(
+            f"<p>a{refer()}{refer('2', 'a#n2')}</p><section><h2>Notes</h2>"
+            '<a id="a#n1"></a>\n<p>b</p><a id="a#n2"></a><a id="a#x"></a><p>c</p>'
+            "</section>",
+            "a[^1][^2]\n\n## Notes\n\n[^1]: b\n\n[^2]: c",
+            id="anchors between the notes",
+        ),
+        pytest.param(
+            f"<p>a{refer()}{refer('2', 'a#n2')}</p><aside epub:type='footnote'>"
+            '<p id="a#n1">b</p><p id="a#n2">c</p></aside>',
+            "a[^1][^2]\n\n[^1]: b\n\n[^2]: c",
+            id="two notes marked as one",
         ),
     ],
 )

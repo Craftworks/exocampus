@@ -15,11 +15,9 @@ from exocampus.source.note_markup import (
 )
 from exocampus.source.xhtml import BLOCK_NAMES, is_link_in_book
 
-# The attribute in which `connect_links` expects the values of `epub:type` and `role`.
+# Names in the input and the output of `connect_links`, which describes them.
 TYPES = "epub-type"
-# What `connect_links` leaves for a footnote: an empty element for each reference, and
-# a `<div>` for the body. Both have this attribute, with the number of the footnote.
-NOTE_REFERENCE = "noteref"
+REFERENCE_TAG = "noteref"
 NOTE_NUMBER = "note"
 
 # GitHub reads a footnote in these, but not in a heading or a table, for example.
@@ -47,12 +45,15 @@ def connect_links(
     """Turn the links inside the book into footnotes, links between files, or text.
 
     `soup` is the text of the chapter file `file_name`. Every `<a>` in it has an
-    `href`, only blocks have an `id`, and both are as in `Book.body`. `files` maps
+    `href`, only blocks have an `id`, and both are as in `Book.body`. The attribute
+    `TYPES` of an element holds its values of `epub:type` and `role`. `files` maps
     each address to the chapter file that holds the place. `stays_html` tells whether
     an element is written in a form in which Markdown reads no footnotes.
 
     - A link that the book marks as a footnote reference, to a note in this file,
-      becomes a footnote. Its number, and the links from the note back to it, go.
+      becomes a footnote. Its number, and the links from the note back to it, go. An
+      empty `REFERENCE_TAG` takes its place, and the note is a `<div>`. Both have the
+      number of the footnote in this file, from 1, in the attribute `NOTE_NUMBER`.
     - Any other link to a place in another file becomes a link to that file.
     - The rest become text, because Markdown has no name for a place inside a file.
     """
@@ -97,16 +98,17 @@ def _find_notes(
     if not references:
         return []
     # Tags are compared by identity here: bs4 compares and hashes their whole content.
-    html = {id(element) for element in soup.find_all(True) if stays_html(element)}
+    kept_html = {id(element) for element in soup.find_all(True) if stays_html(element)}
+    opened = {id(targets.get(str(link["href"]))) for link in references}
     notes: dict[int, _Note] = {}
     for link in references:
-        element = _find_note_element(str(link["href"]), targets)
+        element = _find_note_element(str(link["href"]), targets, opened)
         around = {id(parent) for parent in link.parents}
         if (
             element is not None
-            and html.isdisjoint(around)
+            and kept_html.isdisjoint(around)
             and id(element) not in around
-            and _can_be_note(element, html)
+            and _can_be_note(element, kept_html)
         ):
             notes.setdefault(id(element), _Note(element)).references.append(link)
     return [
@@ -116,10 +118,13 @@ def _find_notes(
     ]
 
 
-def _find_note_element(address: str, targets: Mapping[str, Tag]) -> Tag | None:
+def _find_note_element(
+    address: str, targets: Mapping[str, Tag], opened: set[int]
+) -> Tag | None:
     """Return the element with the whole note that a reference points to.
 
-    The target can also be the first thing inside it.
+    The target can also be the first thing inside it. `opened` holds the `id()` of the
+    target of every reference: an element with several of them is not a single note.
     """
     target = targets.get(address)
     # Without a fragment, the address is that of a whole file.
@@ -132,6 +137,9 @@ def _find_note_element(address: str, targets: Mapping[str, Tag]) -> Tag | None:
             is_file = any("#" not in name for name in str(target["id"]).split())
             return None if is_file else target
         element = parent
+    parts = element.find_all(id=True) if element is not target else []
+    if any(part is not target and id(part) in opened for part in parts):
+        return target
     return element
 
 
@@ -142,11 +150,11 @@ def _is_first_content(element: Tag) -> bool:
     )
 
 
-def _can_be_note(element: Tag, html: set[int]) -> bool:
+def _can_be_note(element: Tag, kept_html: set[int]) -> bool:
     return (
         element.name in _NOTE_ELEMENTS
         and all(
-            parent.name in _AROUND_NOTES and id(parent) not in html
+            parent.name in _AROUND_NOTES and id(parent) not in kept_html
             for parent in element.parents
         )
         and _shows_something(element)
@@ -183,7 +191,7 @@ def _remove_back_links(note: _Note, targets: Mapping[str, Tag]) -> None:
 def _number_note(soup: BeautifulSoup, note: _Note, number: str) -> None:
     marks = []
     for link in note.references:
-        mark = soup.new_tag(NOTE_REFERENCE, attrs={NOTE_NUMBER: number})
+        mark = soup.new_tag(REFERENCE_TAG, attrs={NOTE_NUMBER: number})
         link.insert_after(mark)
         marks.append(mark)
         is_number = is_note_link(

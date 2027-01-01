@@ -204,7 +204,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
 
     body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
     text_files: list[TextFile] = []
-    targets: dict[tuple[str, str], etree._Element] = {}
+    targets: dict[str, etree._Element] = {}
     strikethrough = StrikethroughReader(archive.read_if_present)
     for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
         item_id = itemref.get("idref")
@@ -232,10 +232,11 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
                 anchor := element.attrib.pop("name", "")
             ):
                 anchors.append(anchor)
-            for anchor in anchors:
-                targets.setdefault((name, anchor), element)
-            if anchors:
-                element.set("id", " ".join(write_address(name, a) for a in anchors))
+            addresses = [write_address(name, anchor) for anchor in anchors]
+            for address in addresses:
+                targets.setdefault(address, element)
+            if addresses:
+                element.set("id", " ".join(addresses))
             for attribute in _LINK_ATTRIBUTES:
                 link = element.get(attribute)
                 if link is not None and is_link_in_book(link):
@@ -337,11 +338,11 @@ def _locate(
     archive: _Archive,
     toc_name: str,
     link: _Link,
-    targets: dict[tuple[str, str], etree._Element],
+    targets: dict[str, etree._Element],
 ) -> TocEntry:
     target = None
     if link.href is not None:
-        target = targets.get(resolve_link(toc_name, link.href))
+        target = targets.get(write_address(*resolve_link(toc_name, link.href)))
         if target is None:
             raise archive.error(
                 f'the entry "{link.title}" of its table of contents points to '

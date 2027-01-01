@@ -15,8 +15,8 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
-from exocampus.source.epub import EPUB_TYPE, Book
-from exocampus.source.note_markup import NOTES, is_note_link
+from exocampus.source.epub import Book
+from exocampus.source.note_markup import NOTES, is_note_link, read_types
 from exocampus.source.xhtml import LINE_TAGS, XHTML
 
 # Their content is not text that a reader sees.
@@ -185,7 +185,7 @@ def _collect_element(
 ) -> None:
     if element.tag in _HIDDEN_TAGS:
         return
-    types = set(f"{element.get(EPUB_TYPE, '')} {element.get('role', '')}".split())
+    types = read_types(element)
     is_in_note = is_in_note or not types.isdisjoint(NOTES)
     kind = _Kind.TEXT
     # Code is one piece, whatever is inside it: Markdown has no footnotes there.
