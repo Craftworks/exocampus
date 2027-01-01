@@ -26,6 +26,7 @@ strict = true
 files = ["src", "tests"]
 
 [tool.pytest.ini_options]
+# More workers save little time and leave the machine less room for other work.
 addopts = "-n 4"
 
 [dependency-groups]
