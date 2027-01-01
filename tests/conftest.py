@@ -1,5 +1,6 @@
 """Fixtures shared by the tests of the `exocampus` command."""
 
+import json
 import os
 import pty
 import select
@@ -7,6 +8,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 from unittest import mock
 
 import pytest
@@ -16,6 +18,23 @@ from exocampus.main import app
 
 EXOCAMPUS = Path(sys.executable).with_name("exocampus")
 
+FAKE_CLAUDE = """#!{python}
+import json, sys, time
+call = {{"arguments": sys.argv[1:], "input": sys.stdin.buffer.read().decode()}}
+with open({calls!r}, "a") as calls:
+    print(json.dumps(call), file=calls)
+time.sleep({seconds})
+sys.stdout.buffer.write({answer!r})
+sys.exit({status})
+"""
+
+
+class ClaudeCall(TypedDict):
+    """What a fake `claude` was given: its arguments and its whole stdin."""
+
+    arguments: list[str]
+    input: str
+
 
 @dataclass(frozen=True)
 class Host:
@@ -23,6 +42,7 @@ class Host:
 
     The command sees no other environment variables, so neither the
     configuration nor the data of the person running the tests can leak in.
+    The only program in its `PATH` is the fake `claude`, if a test installs one.
     """
 
     home: Path
@@ -36,6 +56,40 @@ class Host:
         """Write the configuration file, creating its directory."""
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(text, encoding="utf-8")
+
+    @property
+    def programs(self) -> Path:
+        """The only directory in the `PATH` of the command."""
+        return self.home / "bin"
+
+    def install_claude(
+        self, answer: str | bytes = "", *, status: int = 0, seconds: int = 0
+    ) -> None:
+        """Install a fake `claude` that waits, prints `answer` and exits."""
+        self.programs.mkdir(exist_ok=True)
+        claude = self.programs / "claude"
+        claude.write_text(
+            FAKE_CLAUDE.format(
+                python=sys.executable,
+                calls=str(self._claude_calls),
+                seconds=seconds,
+                answer=answer.encode() if isinstance(answer, str) else answer,
+                status=status,
+            ),
+            encoding="utf-8",
+        )
+        claude.chmod(0o755)
+
+    def read_claude_calls(self) -> list[ClaudeCall]:
+        """Return the calls that the fake `claude` has received, oldest first."""
+        if not self._claude_calls.exists():
+            return []
+        lines = self._claude_calls.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    @property
+    def _claude_calls(self) -> Path:
+        return self.home / "claude-calls.jsonl"
 
     def run(
         self, *arguments: str, env: dict[str, str] | None = None
@@ -106,13 +160,13 @@ class Host:
         )
 
     def _environment(self, xdg: dict[str, str] | None = None) -> dict[str, str]:
-        """Return `HOME` and the XDG variables, which `xdg` replaces when given."""
+        """Return `HOME`, `PATH` and the XDG variables, which `xdg` can replace."""
         if xdg is None:
             xdg = {
                 "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
                 "XDG_DATA_HOME": str(self.home / "xdg-data"),
             }
-        return {"HOME": str(self.home), **xdg}
+        return {"HOME": str(self.home), "PATH": str(self.programs), **xdg}
 
 
 def list_files(directory: Path) -> dict[str, bytes]:

@@ -56,7 +56,10 @@ def add(
     while it replaces a text, the next run puts the old text back.
 
     Without --id, or without --toc-depth for a table of contents with several
-    levels, the command shows what it will write and asks for your approval.
+    levels, the command shows what it will write and asks for your approval. Without
+    --toc-depth it first lets a model infer the chapter level from a table of contents
+    with several levels: it runs Claude Code, which sends the table of contents, but
+    not the text, to Anthropic. If that fails, you choose the level.
 
     For an EPUB that is already added, under whatever file name, the command writes
     the text again without asking, and replaces everything in the directory of the
