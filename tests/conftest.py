@@ -46,7 +46,9 @@ class Host:
         An exception that the command does not handle is a bug, and is raised here.
         """
         with mock.patch.dict(os.environ, self._environment(env), clear=True):
-            result = CliRunner().invoke(app, arguments, catch_exceptions=False)
+            result = CliRunner().invoke(
+                app, arguments, catch_exceptions=False, prog_name="exocampus"
+            )
         return subprocess.CompletedProcess(
             arguments, result.exit_code, result.stdout, result.stderr
         )
@@ -104,7 +106,7 @@ class Host:
         )
 
     def _environment(self, xdg: dict[str, str] | None = None) -> dict[str, str]:
-        """Return all variables that the command sees. `xdg` replaces the XDG ones."""
+        """Return `HOME` and the XDG variables, which `xdg` replaces when given."""
         if xdg is None:
             xdg = {
                 "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
