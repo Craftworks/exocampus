@@ -45,10 +45,16 @@ def add(
     """Add a source to Exogram from an EPUB, and keep a copy of the EPUB.
 
     The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
-    ~/.local/share. A failed run leaves Exogram as it was.
+    ~/.local/share. A failed run leaves Exogram as it was. If the command is killed
+    while it replaces a text, the next run puts the old text back.
 
     Without --id, or without --toc-depth for a table of contents with several
     levels, the command shows what it will write and asks for your approval.
+
+    For an EPUB that is already added, under whatever file name, the command writes
+    the text again without asking, and replaces everything in the directory of the
+    source. It keeps the ID, and the chapter level unless you give another one with
+    --toc-depth.
     """
     store = SourceStore(load_config(), find_data_directory())
     if source_id is not None and not is_valid_source_id(source_id):
@@ -57,17 +63,21 @@ def add(
             "Use only lowercase ASCII letters, digits and hyphens in --id."
         )
     book = read_epub(epub)
+    added = store.find_by_epub(book.epub)
+    if added is not None:
+        if source_id not in (None, added.source_id):
+            raise CuratorError(
+                f"{epub} is already added as {added.source_id}, so it cannot get the "
+                f"ID {source_id}.\n"
+                "Nothing was changed. To write its text again, leave out --id."
+            )
+        source_id = added.source_id
+        if toc_depth is None:
+            toc_depth = added.chapter_level
     if source_id is not None:
         store.check_id_is_free(source_id, book.epub)
     chapter_level = _settle_chapter_level(epub, book, toc_depth)
     if source_id is None or chapter_level is None:
-        added = store.find_by_epub(book.epub)
-        if added is not None:
-            raise CuratorError(
-                f"{epub} is already added as {added.name}: {added} exists.\n"
-                "Nothing was changed. To write its text again, delete that directory "
-                f"and give --id {added.name}."
-            )
         if not can_ask():
             raise _describe_missing_options(epub, book, source_id, chapter_level)
         source_id, chapter_level, chapter_files = ask_for_approval(

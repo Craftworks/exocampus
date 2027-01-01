@@ -95,6 +95,15 @@ class Host:
         }
 
 
+def list_files(directory: Path) -> dict[str, bytes]:
+    """Map the path of every file below `directory` to its content."""
+    return {
+        str(file.relative_to(directory)): file.read_bytes()
+        for file in directory.rglob("*")
+        if file.is_file()
+    }
+
+
 def _read_terminal(terminal: int) -> bytes:
     """Return the next output, or nothing at its end or after 10 silent seconds."""
     if not select.select([terminal], [], [], 10)[0]:

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from conftest import Host
+from conftest import Host, list_files
 from epub_builder import build_book
 
 SANDBOX = Path(__file__).parents[1] / "scripts" / "sandbox"
@@ -43,15 +43,6 @@ def run_sandbox(
     )
 
 
-def list_files(directory: Path) -> dict[str, bytes]:
-    """Map the path of every file below `directory` to its content."""
-    return {
-        str(file.relative_to(directory)): file.read_bytes()
-        for file in directory.rglob("*")
-        if file.is_file()
-    }
-
-
 def test_source_is_written_only_inside_the_sandbox(host: Host, exogram: Path) -> None:
     build_book(host.home / "my book.epub")
     before = list_files(host.home)
@@ -68,13 +59,13 @@ def test_source_is_written_only_inside_the_sandbox(host: Host, exogram: Path) ->
 
 def test_second_run_finds_what_the_first_one_wrote(host: Host) -> None:
     build_book(host.home / "book.epub")
-    arguments = ("source", "add", "book.epub", "--id", "book")
-    assert run_sandbox(host, *arguments).returncode == 0
+    arguments = ("source", "add", "book.epub", "--id")
+    assert run_sandbox(host, *arguments, "book").returncode == 0
 
-    result = run_sandbox(host, *arguments)
+    result = run_sandbox(host, *arguments, "other")
 
     assert result.returncode == 1
-    assert "The source ID book is already in use" in result.stderr
+    assert "already added as book" in result.stderr
 
 
 def test_relative_temporary_directory_is_refused(host: Host) -> None:
