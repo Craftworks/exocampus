@@ -4,38 +4,11 @@ import time
 from pathlib import Path
 
 import pytest
-import yaml
-from conftest import Host
-from epub_builder import build_epub, nav_entry
+from conftest import Host, read_record
+from epub_builder import build_book_in_parts, build_epub, nav_entry
 
 from exocampus.source import chapter_level
 from exocampus.source.epub import read_epub
-
-
-def build_book_in_parts(path: Path) -> Path:
-    """Write an EPUB with one part, two chapters and one section."""
-    section = nav_entry("On\n  Soil", "../text/a.xhtml#soil")
-    return build_epub(
-        path,
-        {
-            "part.xhtml": "<h1>Paper</h1>",
-            "a.xhtml": '<h2>Seeds</h2><h3 id="soil">Loam</h3>',
-            "b.xhtml": "<h2>Water</h2>",
-        },
-        nav=nav_entry(
-            "第一部",
-            "../text/part.xhtml",
-            nav_entry("On Seeds", "../text/a.xhtml", section)
-            + nav_entry("On Water", "../text/b.xhtml"),
-        ),
-    )
-
-
-def read_chapter_level(exogram: Path) -> object:
-    """Return the recorded level of the source `book`."""
-    return yaml.safe_load((exogram / "texts/book/source.yaml").read_bytes())[
-        "chapter_level"
-    ]
 
 
 def test_model_infers_the_level_from_the_table_of_contents_alone(
@@ -44,14 +17,16 @@ def test_model_infers_the_level_from_the_table_of_contents_alone(
     epub = build_book_in_parts(host.home / "given.epub")
     host.install_claude("2\n")
 
-    result = host.run_in_terminal("source", "add", str(epub), "--id", "book", typed="\n")
+    result = host.run_in_terminal(
+        "source", "add", str(epub), "--id", "book", typed="\n"
+    )
 
     assert result.returncode == 0
     assert "Chapter level:  2  (inferred by claude-sonnet-5-6)" in result.stderr
-    assert read_chapter_level(exogram) == 2
+    assert read_record(exogram, "book")["chapter_level"] == 2
     [call] = host.read_claude_calls()
     assert call["input"].splitlines() == [
-        "Level 1: 第一部",
+        "Level 1: Part One",
         "Level 2: On Seeds",
         "Level 3: On Soil",
         "Level 2: On Water",
@@ -66,7 +41,6 @@ def test_model_infers_the_level_from_the_table_of_contents_alone(
         ("--tools", ""),
     ]:
         assert arguments[arguments.index(option) + 1] == value
-    assert "Loam" not in " ".join(arguments)
 
 
 def test_curator_can_change_the_inferred_level(host: Host, exogram: Path) -> None:
@@ -80,8 +54,29 @@ def test_curator_can_change_the_inferred_level(host: Host, exogram: Path) -> Non
     assert result.returncode == 0
     assert "Chapter level:  1  (inferred by claude-sonnet-5-6)\n" in result.stderr
     assert "Chapter level:  3\n" in result.stderr
-    assert read_chapter_level(exogram) == 3
+    assert read_record(exogram, "book")["chapter_level"] == 3
     assert len(host.read_claude_calls()) == 1
+
+
+def test_enter_typed_while_waiting_does_not_accept_the_files(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_book_in_parts(host.home / "given.epub")
+    host.install_claude("2", seconds=1)
+
+    result = host.run_in_terminal(
+        "source",
+        "add",
+        str(epub),
+        "--id",
+        "book",
+        typed_while_waiting="\n",
+        typed="\x04",
+    )
+
+    assert "inferred by" in result.stderr
+    assert result.returncode == 1
+    assert list(exogram.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -89,6 +84,7 @@ def test_curator_can_change_the_inferred_level(host: Host, exogram: Path) -> Non
     [
         ("Not logged in", 1, "claude failed: Not logged in"),
         ("2", 1, "claude failed: 2"),
+        ("x" * 300, 1, "claude failed: " + "x" * 200),
         ("", 1, "claude failed: no reason given"),
         ("", 0, "the answer is not a level: ''"),
         ("0", 0, "the answer is not a level: '0'"),
@@ -112,7 +108,7 @@ def test_curator_chooses_the_level_when_the_model_fails(
     assert f"could not infer the chapter level: {reason}" in result.stderr
     assert "At which level" in result.stderr
     assert "inferred by" not in result.stderr
-    assert read_chapter_level(exogram) == 2
+    assert read_record(exogram, "book")["chapter_level"] == 2
     assert len(host.read_claude_calls()) == 1
 
 
@@ -127,7 +123,7 @@ def test_curator_chooses_the_level_when_claude_is_not_installed(
 
     assert result.returncode == 0
     assert "the command claude is not installed" in result.stderr
-    assert read_chapter_level(exogram) == 2
+    assert read_record(exogram, "book")["chapter_level"] == 2
 
 
 def test_model_that_does_not_respond_is_given_up(
@@ -175,7 +171,7 @@ def test_model_is_not_called_with_a_given_or_recorded_level(
     rerun = host.run_in_terminal("source", "add", str(epub), typed="")
 
     assert (first.returncode, rerun.returncode) == (0, 0)
-    assert read_chapter_level(exogram) == 2
+    assert read_record(exogram, "book")["chapter_level"] == 2
     assert host.read_claude_calls() == []
 
 

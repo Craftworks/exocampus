@@ -4,9 +4,8 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
-from conftest import Host
-from epub_builder import build_epub, nav_entry
+from conftest import Host, read_record
+from epub_builder import build_book_in_parts, build_epub, nav_entry
 
 
 def build_book(path: Path, title: str = "The Paper Garden") -> Path:
@@ -74,33 +73,6 @@ def test_proposed_id_that_matches_the_file_name_is_confirmed(
     assert result.returncode == 0
     assert "Source ID:      the-paper-garden" in result.stderr
     assert ("(matches the file name)" in result.stderr) == matches
-
-
-def build_book_in_parts(path: Path) -> Path:
-    """Write an EPUB with one part, two chapters and one section."""
-    section = nav_entry("On Soil", "../text/a.xhtml#soil")
-    return build_epub(
-        path,
-        {
-            "part.xhtml": "<h1>Paper</h1>",
-            "a.xhtml": '<h2>Seeds</h2><h3 id="soil">Soil</h3>',
-            "b.xhtml": "<h2>Water</h2>",
-        },
-        nav=nav_entry(
-            "Part One",
-            "../text/part.xhtml",
-            nav_entry("On Seeds", "../text/a.xhtml", section)
-            + nav_entry("On Water", "../text/b.xhtml"),
-        ),
-    )
-
-
-def read_record(exogram: Path, source_id: str) -> dict[str, object]:
-    record = yaml.safe_load(
-        (exogram / "texts" / source_id / "source.yaml").read_bytes()
-    )
-    assert isinstance(record, dict)
-    return record
 
 
 def assert_nothing_written(host: Host, exogram: Path) -> None:

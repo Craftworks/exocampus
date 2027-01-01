@@ -1,6 +1,7 @@
 """The screen on which the curator approves what will be written for a source."""
 
 import sys
+import termios
 from pathlib import Path
 from typing import NamedTuple
 
@@ -227,6 +228,9 @@ def _infer_level(book: Book) -> int | None:
     except InferenceError as error:
         _show(f"The model could not infer the chapter level: {error}.", "yellow")
         return None
+    finally:
+        # An Enter typed while waiting would accept files that are not shown yet.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
 def _ask_for_level(book: Book) -> int:

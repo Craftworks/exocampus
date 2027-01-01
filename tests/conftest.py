@@ -3,6 +3,7 @@
 import json
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -12,11 +13,15 @@ from typing import TypedDict
 from unittest import mock
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from exocampus.main import app
 
 EXOCAMPUS = Path(sys.executable).with_name("exocampus")
+
+# What the screen ends with when the command asks for a line of input.
+PROMPT = re.compile(rb"(^|\n)(>|Chapter level \(1-\d+\):) \Z")
 
 FAKE_CLAUDE = """#!{python}
 import json, sys, time
@@ -96,7 +101,7 @@ class Host:
     ) -> subprocess.CompletedProcess[str]:
         """Run the command in the test process, without a terminal or any input.
 
-        `env` replaces the XDG variables. `HOME` is always the temporary home.
+        `env` replaces the XDG variables. `HOME` and `PATH` stay as they are.
         An exception that the command does not handle is a bug, and is raised here.
         """
         with mock.patch.dict(os.environ, self._environment(env), clear=True):
@@ -122,14 +127,17 @@ class Host:
         )
 
     def run_in_terminal(
-        self, *arguments: str, typed: str
+        self, *arguments: str, typed: str, typed_while_waiting: str = ""
     ) -> subprocess.CompletedProcess[str]:
         """Run the installed command in a terminal in which the curator types `typed`.
 
+        Each line of it is typed when the command asks for input.
+        `typed_while_waiting` is typed when the command starts to wait for the model.
         `stderr` of the result is what the terminal shows, including what is typed.
         `stdout` goes to a pipe instead, so that a test can tell the two apart.
         Fails when the command waits for more input than `typed`.
         """
+        lines = typed.splitlines(keepends=True)
         terminal, command_side = pty.openpty()
         try:
             with subprocess.Popen(
@@ -142,10 +150,14 @@ class Host:
                 text=True,
             ) as process:
                 os.close(command_side)
-                os.write(terminal, typed.encode())
                 shown = b""
                 while part := _read_terminal(terminal):
                     shown += part
+                    if lines and PROMPT.search(shown):
+                        os.write(terminal, lines.pop(0).encode())
+                    elif typed_while_waiting and b"Asking " in shown:
+                        os.write(terminal, typed_while_waiting.encode())
+                        typed_while_waiting = ""
                 if process.poll() is None and not _ends_soon(process):
                     process.kill()
                     pytest.fail(f"The command did not end:\n{shown.decode()}")
@@ -160,7 +172,7 @@ class Host:
         )
 
     def _environment(self, xdg: dict[str, str] | None = None) -> dict[str, str]:
-        """Return `HOME`, `PATH` and the XDG variables, which `xdg` can replace."""
+        """Return `HOME`, `PATH` and the XDG variables, or `xdg` instead of these."""
         if xdg is None:
             xdg = {
                 "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
@@ -176,6 +188,15 @@ def list_files(directory: Path) -> dict[str, bytes]:
         for file in directory.rglob("*")
         if file.is_file()
     }
+
+
+def read_record(exogram: Path, source_id: str) -> dict[str, object]:
+    """Return the content of the `source.yaml` of a source."""
+    record = yaml.safe_load(
+        (exogram / "texts" / source_id / "source.yaml").read_bytes()
+    )
+    assert isinstance(record, dict)
+    return record
 
 
 def _read_terminal(terminal: int) -> bytes:

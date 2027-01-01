@@ -2,7 +2,6 @@
 
 import subprocess
 from collections.abc import Iterator
-from textwrap import shorten
 
 from exocampus.source.epub import TocEntry
 
@@ -67,16 +66,22 @@ def infer_chapter_level(toc: list[TocEntry]) -> int:
         raise InferenceError(f"no answer within {TIME_LIMIT} seconds") from error
     if result.returncode != 0:
         # claude -p writes most of its errors to stdout.
-        reason = shorten(result.stdout or result.stderr, 200) or "no reason given"
+        output = _shorten(result.stdout) or _shorten(result.stderr)
+        reason = output or "no reason given"
         raise InferenceError(f"claude failed: {reason}")
     answer = result.stdout.strip()
     if answer not in {str(level) for level, _ in entries}:
-        raise InferenceError(f"the answer is not a level: {shorten(answer, 200)!r}")
+        raise InferenceError(f"the answer is not a level: {_shorten(answer)!r}")
     return int(answer)
 
 
 def _list_entries(toc: list[TocEntry], level: int = 1) -> Iterator[tuple[int, str]]:
-    """Yield the level and the title, on one line, of each entry from top to bottom."""
+    """Yield the level and the title of each entry from top to bottom."""
     for entry in toc:
-        yield level, " ".join(entry.title.split())
+        yield level, entry.title
         yield from _list_entries(entry.children, level + 1)
+
+
+def _shorten(output: str) -> str:
+    """Return the start of `output` on one line, short enough for a message."""
+    return " ".join(output.split())[:200]
