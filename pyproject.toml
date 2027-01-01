@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-exocampus = "exocampus.main:main"
+exocampus = "exocampus.main:app"
 
 [build-system]
 requires = ["uv_build==0.13.14"]
@@ -28,6 +28,10 @@ files = ["src", "tests"]
 [tool.pytest.ini_options]
 # More workers save little time and leave the machine less room for other work.
 addopts = "-n 4"
+# Most tests run the command in the test process, where nothing else would end an
+# endless loop. Seconds per test, longer than the limit of the subprocesses.
+faulthandler_timeout = 60
+faulthandler_exit_on_timeout = true
 
 [dependency-groups]
 dev = [
