@@ -225,7 +225,7 @@ def _take_notes_out_of_lists(soup: BeautifulSoup, notes: Iterable[_Note]) -> Non
             continue
         name = parent.name
         attributes = {key: str(value) for key, value in parent.attrs.items()}
-        start = str(attributes.get("start", ""))
+        start = attributes.get("start", "")
         number = int(start) if start.isdecimal() else 1
         children = [child.extract() for child in list(parent.children)]
         parent.name = "div"
