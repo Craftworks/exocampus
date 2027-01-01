@@ -19,11 +19,11 @@ from exocampus.errors import CuratorError
 from exocampus.source.book_title import BookTitle, divide_title
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
+EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 _PACKAGE = "{http://www.idpf.org/2007/opf}"
 _DUBLIN_CORE = "{http://purl.org/dc/elements/1.1/}"
 _NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
-_EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,14 @@ class TocEntry:
 
 
 @dataclass(frozen=True)
+class TextFile:
+    """One XHTML file as the EPUB holds it: its path in the EPUB and its bytes."""
+
+    name: str
+    content: bytes
+
+
+@dataclass(frozen=True)
 class Book:
     """The content of an EPUB.
 
@@ -49,7 +57,8 @@ class Book:
     as it is written there. `toc` holds the outermost entries, and at least one entry
     in it has a target. `body` is one XHTML `<body>` with the text in reading order:
     each child is a `<div>` with the content of one file. It holds no comments or
-    processing instructions.
+    processing instructions. `text_files` holds the files that `body` was read from, in
+    the same order, for checking that reading them lost no text.
     """
 
     epub: bytes
@@ -58,6 +67,7 @@ class Book:
     language: str
     toc: list[TocEntry]
     body: etree._Element
+    text_files: list[TextFile]
 
     @property
     def toc_level_sizes(self) -> list[int]:
@@ -104,15 +114,24 @@ class _Archive:
 
     def parse(self, name: str) -> etree._Element:
         """Return the root element of the XML file `name`."""
+        return self.parse_content(TextFile(name, self.read(name)))
+
+    def read(self, name: str) -> bytes:
+        """Return the content of the file `name`."""
         try:
-            return _parse_xml(self.archive.read(name))
+            return self.archive.read(name)
         except KeyError as error:
             raise self.error(f"it has no file {name}") from error
         # zipfile raises RuntimeError for a file with a password.
         except (zipfile.BadZipFile, zlib.error, RuntimeError) as error:
             raise self.error(f"{name} cannot be unpacked: {error}") from error
+
+    def parse_content(self, file: TextFile) -> etree._Element:
+        """Return the root element of an XML file that is already read."""
+        try:
+            return _parse_xml(file.content)
         except (etree.XMLSyntaxError, UnicodeDecodeError) as error:
-            raise self.error(f"{name} is not valid XML: {error}") from error
+            raise self.error(f"{file.name} is not valid XML: {error}") from error
 
     def error(self, reason: str) -> CuratorError:
         """Return the error for an EPUB that cannot be used because of `reason`."""
@@ -168,13 +187,16 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
     }
 
     body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
+    text_files: list[TextFile] = []
     targets: dict[tuple[str, str], etree._Element] = {}
     for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
         item_id = itemref.get("idref")
         if item_id not in names:
             raise archive.error(f"its reading order names an unknown item {item_id}")
         name = names[item_id]
-        document = archive.parse(name).find(f"{XHTML}body")
+        file = TextFile(name, archive.read(name))
+        text_files.append(file)
+        document = archive.parse_content(file).find(f"{XHTML}body")
         if document is None:
             raise archive.error(f"{name} is in the reading order but has no text")
         # A copy declares its namespaces itself. Without the declaration on <html>,
@@ -212,6 +234,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
                 language=language,
                 toc=toc,
                 body=body,
+                text_files=text_files,
             )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
@@ -249,7 +272,7 @@ class _Link:
 
 def _read_nav(document: etree._Element) -> list[_Link]:
     for nav in document.iter(f"{XHTML}nav"):
-        if "toc" in nav.get(_EPUB_TYPE, "").split():
+        if "toc" in nav.get(EPUB_TYPE, "").split():
             return list(_read_nav_list(nav))
     return []
 
