@@ -114,7 +114,7 @@ def test_id_is_settled_before_the_files_and_they_follow_the_level(
     epub = build_book_in_parts(host.home / "given.epub")
 
     result = host.run_in_terminal(
-        "source", "add", str(epub), typed="paper\n1\nl\n2\n\n"
+        "source", "add", str(epub), typed="paper\n1\n2\n\n"
     )
 
     assert result.returncode == 0
@@ -153,6 +153,23 @@ def test_level_that_does_not_exist_is_asked_for_again(
     assert read_record(exogram, "book")["chapter_level"] == 3
 
 
+def test_only_another_level_can_be_chosen_with_the_files(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_book_in_parts(host.home / "given.epub")
+
+    result = host.run_in_terminal(
+        "source", "add", str(epub), "--id", "book", typed="2\n2\n4\n0\n3\n\n"
+    )
+
+    assert result.returncode == 0
+    lines = split_lines(result.stderr)
+    assert ["1,", "3", "Change", "the", "chapter", "level"] in lines
+    assert ["1,", "2", "Change", "the", "chapter", "level"] in lines
+    assert result.stderr.count("is not one of the choices") == 3
+    assert read_record(exogram, "book")["chapter_level"] == 3
+
+
 def test_given_level_is_shown_for_approval(host: Host, exogram: Path) -> None:
     epub = build_book_in_parts(host.home / "given.epub")
 
@@ -167,7 +184,7 @@ def test_given_level_is_shown_for_approval(host: Host, exogram: Path) -> None:
 def test_answer_that_is_no_choice_does_not_accept(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="\nother\nl\n\x04")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\nother\n1\n\x04")
 
     assert result.returncode == 1
     assert result.stderr.count("is not one of the choices") == 2
@@ -265,7 +282,7 @@ def test_given_id_of_another_kept_epub_is_refused_before_the_screen(
 
 
 @pytest.mark.parametrize(
-    "typed", ["\x04", "q\n", "\n\x04", "\n2\n\x04", "paper\n2\nl\nexit\n"]
+    "typed", ["\x04", "q\n", "\n\x04", "\n2\n\x04", "paper\n2\n1\nexit\n"]
 )
 def test_cancelling_writes_nothing(host: Host, exogram: Path, typed: str) -> None:
     epub = build_book_in_parts(host.home / "given.epub")

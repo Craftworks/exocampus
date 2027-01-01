@@ -60,21 +60,22 @@ def ask_for_approval(
     if chapter_level is None:
         chapter_level = _ask_for_level(book)
 
-    has_levels = len(book.toc_level_sizes) > 1
     while True:
         chapter_files = divide_book(book, chapter_level)
         _show_files(chapter_files)
         _show_id(source_id, epub)
         _show_level(book, chapter_level)
         choices = {"Enter": "Accept and write the files"}
-        if has_levels:
-            choices["l"] = "Change the chapter level"
+        levels = range(1, len(book.toc_level_sizes) + 1)
+        others = [str(level) for level in levels if level != chapter_level]
+        if others:
+            choices[", ".join(others)] = "Change the chapter level"
         _show_choices(choices)
-        while (answer := _ask(">")) != "" and not (answer == "l" and has_levels):
+        while (answer := _ask(">")) not in ("", *others):
             _show(f"{answer!r} is not one of the choices.", "yellow")
         if answer == "":
             return Approval(source_id, chapter_level, chapter_files)
-        chapter_level = _ask_for_level(book)
+        chapter_level = int(answer)
 
 
 def _show_book(book: Book) -> None:
