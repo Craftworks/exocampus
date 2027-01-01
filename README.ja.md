@@ -26,6 +26,8 @@ Exocampus は、本を原則に変えるツールである。著者の主張を�
    exogram_path = "~/path/to/exogram"
    ```
 
+Exocampus は、目次のどの階層が章にあたるかを推定するために [Claude Code](https://code.claude.com/docs/en/overview) を実行する。このとき、Claude Code は目次を Anthropic に送る。推定を使うには、Claude Code をインストールしてログインしておく。Claude Code がなければ、階層は自分で選ぶ。
+
 Exocampus の新しい版を pull したら、手順1をもう一度実行する。
 
 タブ補完を使うには、`exocampus --install-completion` を実行する。実行すると、シェルの設定ファイルが書き換わる。設定ファイルを自分で編集する場合は、`exocampus --show-completion` が表示するスクリプトを使う。

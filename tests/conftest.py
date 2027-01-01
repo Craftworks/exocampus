@@ -1,20 +1,47 @@
 """Fixtures shared by the tests of the `exocampus` command."""
 
+import json
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 from unittest import mock
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from exocampus.main import app
 
 EXOCAMPUS = Path(sys.executable).with_name("exocampus")
+
+# What the screen ends with when the command asks for a line of input.
+PROMPT = re.compile(rb"(^|\n)(>|Chapter level \(1-\d+\):) \Z")
+
+FAKE_CLAUDE = """#!{python}
+import json, os, sys, time
+call = {{"process_id": os.getpid(), "arguments": sys.argv[1:], "input": sys.stdin.buffer.read().decode()}}
+with open({calls!r}, "a") as calls:
+    print(json.dumps(call), file=calls)
+time.sleep({seconds})
+sys.stdout.buffer.write({answer!r})
+sys.exit({status})
+"""
+
+
+class ClaudeCall(TypedDict):
+    """A run of a fake `claude`: its arguments and its whole stdin."""
+
+    process_id: int
+    arguments: list[str]
+    input: str
 
 
 @dataclass(frozen=True)
@@ -23,6 +50,7 @@ class Host:
 
     The command sees no other environment variables, so neither the
     configuration nor the data of the person running the tests can leak in.
+    The only program in its `PATH` is the fake `claude`, if a test installs one.
     """
 
     home: Path
@@ -37,12 +65,54 @@ class Host:
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(text, encoding="utf-8")
 
+    @property
+    def programs(self) -> Path:
+        """The only directory in the `PATH` of the command."""
+        return self.home / "bin"
+
+    def install_claude(
+        self, answer: str | bytes = "", *, status: int = 0, seconds: int = 0
+    ) -> None:
+        """Install a fake `claude` that waits, prints `answer` and exits."""
+        self.programs.mkdir(exist_ok=True)
+        claude = self.programs / "claude"
+        claude.write_text(
+            FAKE_CLAUDE.format(
+                python=sys.executable,
+                calls=str(self._claude_calls),
+                seconds=seconds,
+                answer=answer.encode() if isinstance(answer, str) else answer,
+                status=status,
+            ),
+            encoding="utf-8",
+        )
+        claude.chmod(0o755)
+
+    def read_claude_calls(self) -> list[ClaudeCall]:
+        """Return the calls that the fake `claude` has received, oldest first."""
+        if not self._claude_calls.exists():
+            return []
+        lines = self._claude_calls.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def wait_for_claude_call(self) -> ClaudeCall:
+        """Return the first call of the fake `claude`, which must come soon."""
+        deadline = time.monotonic() + 10
+        while not (calls := self.read_claude_calls()):
+            assert time.monotonic() < deadline, "claude was not called"
+            time.sleep(0.01)
+        return calls[0]
+
+    @property
+    def _claude_calls(self) -> Path:
+        return self.home / "claude-calls.jsonl"
+
     def run(
         self, *arguments: str, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         """Run the command in the test process, without a terminal or any input.
 
-        `env` replaces the XDG variables. `HOME` is always the temporary home.
+        `env` replaces the XDG variables. `HOME` and `PATH` stay as they are.
         An exception that the command does not handle is a bug, and is raised here.
         """
         with mock.patch.dict(os.environ, self._environment(env), clear=True):
@@ -68,14 +138,22 @@ class Host:
         )
 
     def run_in_terminal(
-        self, *arguments: str, typed: str
+        self,
+        *arguments: str,
+        typed: str,
+        typed_while_waiting: str = "",
+        before_typing: Callable[[], object] = lambda: None,
     ) -> subprocess.CompletedProcess[str]:
         """Run the installed command in a terminal in which the curator types `typed`.
 
+        Each line of it is typed when the command asks for input, after a call of
+        `before_typing`.
+        `typed_while_waiting` is typed when the command starts to wait for the model.
         `stderr` of the result is what the terminal shows, including what is typed.
         `stdout` goes to a pipe instead, so that a test can tell the two apart.
         Fails when the command waits for more input than `typed`.
         """
+        lines = typed.splitlines(keepends=True)
         terminal, command_side = pty.openpty()
         try:
             with subprocess.Popen(
@@ -88,10 +166,19 @@ class Host:
                 text=True,
             ) as process:
                 os.close(command_side)
-                os.write(terminal, typed.encode())
                 shown = b""
                 while part := _read_terminal(terminal):
                     shown += part
+                    if lines and PROMPT.search(shown):
+                        try:
+                            before_typing()
+                        except BaseException:
+                            process.kill()  # Or leaving the block waits for it.
+                            raise
+                        os.write(terminal, lines.pop(0).encode())
+                    elif typed_while_waiting and b"Waiting for " in shown:
+                        os.write(terminal, typed_while_waiting.encode())
+                        typed_while_waiting = ""
                 if process.poll() is None and not _ends_soon(process):
                     process.kill()
                     pytest.fail(f"The command did not end:\n{shown.decode()}")
@@ -106,13 +193,13 @@ class Host:
         )
 
     def _environment(self, xdg: dict[str, str] | None = None) -> dict[str, str]:
-        """Return `HOME` and the XDG variables, which `xdg` replaces when given."""
+        """Return `HOME`, `PATH` and the XDG variables, or `xdg` instead of these."""
         if xdg is None:
             xdg = {
                 "XDG_CONFIG_HOME": str(self.home / "xdg-config"),
                 "XDG_DATA_HOME": str(self.home / "xdg-data"),
             }
-        return {"HOME": str(self.home), **xdg}
+        return {"HOME": str(self.home), "PATH": str(self.programs), **xdg}
 
 
 def list_files(directory: Path) -> dict[str, bytes]:
@@ -122,6 +209,15 @@ def list_files(directory: Path) -> dict[str, bytes]:
         for file in directory.rglob("*")
         if file.is_file()
     }
+
+
+def read_record(exogram: Path, source_id: str) -> dict[str, object]:
+    """Return the content of the `source.yaml` of a source."""
+    record = yaml.safe_load(
+        (exogram / "texts" / source_id / "source.yaml").read_bytes()
+    )
+    assert isinstance(record, dict)
+    return record
 
 
 def _read_terminal(terminal: int) -> bytes:

@@ -159,3 +159,22 @@ def build_book(path: Path, text: str = "Fold the paper.") -> Path:
     return build_epub(
         path, {"a.xhtml": f"<p>{text}</p>"}, nav=nav_entry("A", "../text/a.xhtml")
     )
+
+
+def build_book_in_parts(path: Path) -> Path:
+    """Write an EPUB with one part, two chapters and one section."""
+    section = nav_entry("On Soil", "../text/a.xhtml#soil")
+    return build_epub(
+        path,
+        {
+            "part.xhtml": "<h1>Paper</h1>",
+            "a.xhtml": '<h2>Seeds</h2><h3 id="soil">Soil</h3>',
+            "b.xhtml": "<h2>Water</h2>",
+        },
+        nav=nav_entry(
+            "Part One",
+            "../text/part.xhtml",
+            nav_entry("On Seeds", "../text/a.xhtml", section)
+            + nav_entry("On Water", "../text/b.xhtml"),
+        ),
+    )

@@ -26,6 +26,8 @@ You need [uv](https://docs.astral.sh/uv/). It installs the right version of Pyth
    exogram_path = "~/path/to/exogram"
    ```
 
+To infer which level of a table of contents holds the chapters, Exocampus runs [Claude Code](https://code.claude.com/docs/en/overview), which sends the table of contents to Anthropic. Install it and log in to use this. Without it, you choose the level yourself.
+
 After you pull a new version, repeat step 1.
 
 For tab completion, `exocampus --install-completion` edits the configuration of your shell. To set it up yourself, use the script that `exocampus --show-completion` prints.

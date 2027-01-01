@@ -1,6 +1,8 @@
 """The screen on which the curator approves what will be written for a source."""
 
 import sys
+import termios
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,6 +14,12 @@ from rich.table import Table
 from rich.text import Text
 
 from exocampus.source.book_title import TitleEvidence
+from exocampus.source.chapter_level import (
+    MODEL,
+    TIME_LIMIT,
+    ChapterLevelInference,
+    InferenceError,
+)
 from exocampus.source.chapters import ChapterFile, divide_book
 from exocampus.source.epub import Book
 from exocampus.source.source_id import is_valid_source_id, propose_source_id
@@ -48,23 +56,30 @@ def ask_for_approval(
 
     `epub` is the path that `book` was read from. `source_id` must be valid and free
     in `store` for the book. When it is `None`, the curator accepts a proposed ID or
-    types one. When `chapter_level` is `None`, the curator chooses it. The curator
-    then sees the files, and can change the level until they are right.
+    types one. When `chapter_level` is `None`, a model infers it meanwhile, which sends
+    the table of contents to its provider even if the curator then cancels. If the
+    model fails, the curator chooses the level. The curator then sees the files, and
+    can change the level until they are right.
     The approved ID is valid and free for the book. Nothing is written. Raises
     `typer.Abort` when the curator cancels. Call it only when `can_ask()`.
     """
     _show_book(book)
     _show("Nothing is written until you accept the files.", "dim")
-    if source_id is None:
-        source_id = _ask_for_id(epub, book, store)
+    inferred_level = None
+    inference = ChapterLevelInference(book.toc) if chapter_level is None else None
+    with inference or nullcontext():
+        if source_id is None:
+            source_id = _ask_for_id(epub, book, store)
+        if inference is not None:
+            inferred_level = _wait_for_level(inference)
     if chapter_level is None:
-        chapter_level = _ask_for_level(book)
+        chapter_level = inferred_level or _ask_for_level(book)
 
     while True:
         chapter_files = divide_book(book, chapter_level)
         _show_files(chapter_files)
         _show_id(source_id, epub)
-        _show_level(book, chapter_level)
+        _show_level(book, chapter_level, is_inferred=chapter_level == inferred_level)
         choices = {"Enter": "Accept and write the files"}
         levels = range(1, len(book.toc_level_sizes) + 1)
         others = [str(level) for level in levels if level != chapter_level]
@@ -129,8 +144,9 @@ def _show_id(source_id: str, epub: Path) -> None:
     _show(f"\nSource ID:      {source_id}{matches}", "bold green")
 
 
-def _show_level(book: Book, chapter_level: int) -> None:
-    _show(f"Chapter level:  {chapter_level}", "bold green")
+def _show_level(book: Book, chapter_level: int, *, is_inferred: bool) -> None:
+    origin = f"  (inferred by {MODEL})" if is_inferred else ""
+    _show(f"Chapter level:  {chapter_level}{origin}", "bold green")
     if len(book.toc_level_sizes) > 1:
         _show_levels(book, chapter_level)
 
@@ -204,6 +220,24 @@ def _check_id(source_id: str, book: Book, store: SourceStore) -> bool:
         "yellow",
     )
     return False
+
+
+def _wait_for_level(inference: ChapterLevelInference) -> int | None:
+    """Return the level that the model infers, or `None` after showing why it failed."""
+    if inference.is_running():
+        _show(
+            f"\nWaiting for {MODEL} to infer the chapter level, "
+            f"for up to {TIME_LIMIT} seconds...",
+            "dim",
+        )
+    try:
+        return inference.wait()
+    except InferenceError as error:
+        _show(f"The model could not infer the chapter level: {error}.", "yellow")
+        return None
+    finally:
+        # An Enter typed while waiting would accept files that are not shown yet.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
 def _ask_for_level(book: Book) -> int:
