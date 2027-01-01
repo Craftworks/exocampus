@@ -352,8 +352,107 @@ def test_image_of_a_part_without_text_is_kept(host: Host, exogram: Path) -> None
 
     assert files.keys() == {"001.md", "source.yaml"}
     assert files["001.md"] == (
-        "![Part One](1.png)\n\n# Seeds\n\n![Part Two](2.png)\n"
+        "![Part One](OEBPS/text/1.png)\n\n# Seeds\n\n![Part Two](OEBPS/text/2.png)\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("image", "expected"),
+    [
+        (
+            '<img src="../images/a%20b.png" alt="Ink"/>',
+            "![Ink](OEBPS/images/a%20b.png)",
+        ),
+        ('<img src="1.png"/>', "![](OEBPS/text/1.png)"),
+        ('<img src="図(1).png" alt=""/>', "![](OEBPS/text/図%281%29.png)"),
+        ('<img src="https://example.com/1.png"/>', "![](https://example.com/1.png)"),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink">'
+            '<image width="9" xlink:href="1.png"><title>Ink</title></image></svg>',
+            "![](OEBPS/text/1.png)Ink",
+        ),
+    ],
+    ids=["other folder", "no text", "signs", "outside the book", "inside SVG"],
+)
+def test_image_becomes_its_path_in_the_epub(
+    host: Host, exogram: Path, image: str, expected: str
+) -> None:
+    files = add_book(host, {"a.xhtml": f"<h1>A</h1><p>{image}</p>"}, ONE_CHAPTER)
+
+    assert files.keys() == {"001.md", "source.yaml"}
+    assert files["001.md"] == f"# A\n\n{expected}\n"
+
+
+NOTE_TYPE = 'xmlns:epub="http://www.idpf.org/2007/ops" epub:type'
+
+
+def test_footnote_in_another_chapter_file_becomes_a_link(
+    host: Host, exogram: Path
+) -> None:
+    reference = (
+        '<sup><a {type}="noteref" id="r{n}" href="notes.xhtml#n{n}">{n}</a></sup>'
+    )
+    files = add_book(
+        host,
+        {
+            "a.xhtml": f"<h1>A</h1><p>Ink{reference.format(type=NOTE_TYPE, n=1)}.</p>",
+            # The last chapter and the notes, which have no entry, are in one file.
+            "b.xhtml": f"<h1>B</h1><p>Soot{reference.format(type=NOTE_TYPE, n=2)}.</p>",
+            "notes.xhtml": f'<section {NOTE_TYPE}="endnotes"><h2>Notes</h2><ol>'
+            f'<li id="n1" {NOTE_TYPE}="endnote"><p><a href="a.xhtml#r1">1</a> Black.</p>'
+            f'</li><li id="n2" {NOTE_TYPE}="endnote"><p><a href="b.xhtml#r2">2</a> Dry.'
+            "</p></li></ol></section>",
+        },
+        ONE_CHAPTER + nav_entry("B", "../text/b.xhtml"),
+    )
+
+    assert files["001.md"] == '# A\n\nInk<sup><a href="002.md">1</a></sup>.\n'
+    assert files["002.md"] == (
+        "# B\n\nSoot[^1].\n\n## Notes\n\n1. [1](001.md) Black.\n\n[^1]: Dry.\n"
+    )
+
+
+def test_links_lead_to_the_chapter_file_with_their_target(
+    host: Host, exogram: Path
+) -> None:
+    links = {
+        "b.xhtml": "file",
+        "b.xhtml#two": "place",
+        "b%2Exhtml#name": "name",
+        "b.xhtml#end": "before a cut",
+        "#here": "same file",
+        "": "empty",
+        "b.xhtml#lost": "lost",
+        "lost.xhtml": "no file",
+        "https://example.com/#two": "outside",
+    }
+    files = add_book(
+        host,
+        {
+            "a.xhtml": '<h1 id="here">A</h1>'
+            + "".join(
+                f'<p><a href="{href}">{text}</a></p>' for href, text in links.items()
+            ),
+            "b.xhtml": '<section><h1>B</h1><p>x <a name="name"></a>y</p><a id="end"></a>'
+            '<h1 id="two">C</h1><p>z</p></section>',
+        },
+        ONE_CHAPTER
+        + nav_entry("B", "../text/b.xhtml")
+        + nav_entry("C", "../text/b.xhtml#two"),
+    )
+
+    assert files["001.md"].split("\n\n")[1:] == [
+        "[file](002.md)",
+        "[place](003.md)",
+        "[name](002.md)",
+        "[before a cut](003.md)",
+        "same file",
+        "empty",
+        "lost",
+        "no file",
+        "[outside](https://example.com/#two)\n",
+    ]
 
 
 def test_entry_with_only_an_image_leaves_the_next_entry_its_heading(
@@ -367,7 +466,7 @@ def test_entry_with_only_an_image_leaves_the_next_entry_its_heading(
         "1",
     )
 
-    assert files["001.md"] == "![One](1.png)\n\n## Soil\n\nx\n"
+    assert files["001.md"] == "![One](OEBPS/text/1.png)\n\n## Soil\n\nx\n"
 
 
 def test_ornament_before_the_title_does_not_take_the_heading(
@@ -379,7 +478,7 @@ def test_ornament_before_the_title_does_not_take_the_heading(
         ONE_CHAPTER,
     )
 
-    assert files["001.md"] == "![](1.png)\n\n# Seeds\n\nx\n"
+    assert files["001.md"] == "![](OEBPS/text/1.png)\n\n# Seeds\n\nx\n"
 
 
 def test_heading_inside_a_layout_table_loses_no_text(

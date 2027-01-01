@@ -9,7 +9,10 @@ from exocampus.source.markdown_conversion import convert_to_markdown
 
 def convert(body: str) -> str:
     """Return the Markdown of a chapter file with `body`, without the last newline."""
-    text = etree.fromstring(f'<body xmlns="http://www.w3.org/1999/xhtml">{body}</body>')
+    text = etree.fromstring(
+        '<body xmlns="http://www.w3.org/1999/xhtml" '
+        f'xmlns:epub="http://www.idpf.org/2007/ops">{body}</body>'
+    )
     markdown = convert_to_markdown([ChapterFile("001.md", "One", text)])["001.md"]
     assert markdown.endswith("\n")
     return markdown[:-1]
@@ -221,4 +224,196 @@ def test_structure_that_markdown_lacks_stays_html(body: str, markdown: str) -> N
     ],
 )
 def test_table(body: str, markdown: str) -> None:
+    assert convert(body) == markdown
+
+
+@pytest.mark.parametrize(
+    ("body", "markdown"),
+    [
+        ('<p><img src="a.png" alt="x] *y* [z&#10;1" title="t"/></p>',
+         "![x\\] \\*y\\* \\[z 1](a.png)"),
+        ('<h1><img src="a.png" alt="x"/> b</h1>', "# ![x](a.png) b"),
+        ('<dl><dt>a</dt><dd><img src="a.png" class="c" width="9" alt=""/></dd></dl>',
+         '<dl>\n<dt>a</dt>\n<dd><img src="a.png" alt=""></dd>\n</dl>'),
+        ('<p><a href="https://example.com/a b_(c)">d</a></p>',
+         "[d](https://example.com/a%20b_%28c%29)"),
+        ('<p>a!<a href="https://example.com/">b</a></p>',
+         "a\\![b](https://example.com/)"),
+        ('a<figure><img src="a.png" alt=""/><figcaption>b</figcaption></figure>c',
+         "a\n\n![](a.png)\n\nb\n\nc"),
+        ("<aside>a</aside><aside>b</aside>", "a\n\nb"),
+    ],
+)  # fmt: skip
+def test_image_and_address(body: str, markdown: str) -> None:
+    assert convert(body) == markdown
+
+
+def refer(number: str = "1", target: str = "a#n1") -> str:
+    """Return a footnote reference as it is in `Book.body`, in the paragraph `a#r`."""
+    return f'<a epub:type="noteref" href="{target}">{number}</a>'
+
+
+NOTE = '<aside epub:type="footnote" id="a#n1">b</aside>'
+
+
+@pytest.mark.parametrize(
+    ("body", "markdown"),
+    [
+        pytest.param(f"<p>a{refer()}.</p>{NOTE}", "a[^1].\n\n[^1]: b", id="aside"),
+        pytest.param(
+            '<p>a<a role="doc-noteref" href="a#n1">1</a></p>'
+            '<div role="doc-footnote"><p id="a#n1">b</p></div>',
+            "a[^1]\n\n[^1]: b",
+            id="role, and an anchor inside the note",
+        ),
+        pytest.param(
+            f"<p>a<sup>{refer('<b>1</b>')}</sup> b</p>{NOTE}",
+            "a[^1] b\n\n[^1]: b",
+            id="superscript",
+        ),
+        pytest.param(
+            f"<p>a<u>b{refer()}</u></p>{NOTE}",
+            "a<u>b[^1]</u>\n\n[^1]: b",
+            id="inside inline HTML",
+        ),
+        pytest.param(
+            f"<p>a {refer('<i>moth</i>')} b</p>{NOTE}",
+            "a *moth*[^1] b\n\n[^1]: b",
+            id="word that opens the note",
+        ),
+        pytest.param(
+            f"<p>a{refer('<img src=&quot;1.png&quot;/>'.replace('&quot;', chr(34)))}</p>"
+            f"{NOTE}",
+            "a![](1.png)[^1]\n\n[^1]: b",
+            id="image that opens the note",
+        ),
+        pytest.param(
+            f"<p>{refer()}: a{refer()}(b)</p>{NOTE}",
+            "[^1]\\: a[^1]\\(b)\n\n[^1]: b",
+            id="signs after the reference",
+        ),
+        pytest.param(
+            f'<p>a{refer()}<sup><a epub:type="noteref" href="a#n1"></a></sup>(b)</p>'
+            f"{NOTE}",
+            "a[^1][^1]\\(b)\n\n[^1]: b",
+            id="empty reference before a sign",
+        ),
+        pytest.param(
+            f'<p>a{refer()}</p><aside epub:type="footnote" id="a#n1">'
+            "<pre>if b:\n  c</pre></aside>",
+            "a[^1]\n\n[^1]:\n    ```\n    if b:\n      c\n    ```",
+            id="code at the start",
+        ),
+        pytest.param(
+            f"<p>a{refer('12')} b{refer('12')}</p>{NOTE}",
+            "a[^1] b[^1]\n\n[^1]: b",
+            id="two references",
+        ),
+        pytest.param(
+            f"<h1>a{refer()}</h1>{NOTE}", "# a[^1]\n\n[^1]: b", id="in a heading"
+        ),
+        pytest.param(
+            f"<table><tr><th>a{refer()}</th><th>b</th></tr></table>{NOTE}",
+            "| a[^1] | b |\n| --- | --- |\n\n[^1]: b",
+            id="in a table",
+        ),
+        pytest.param(
+            f"<p>a{refer()}</p><p>1{refer('2', 'a#n2')}</p>"
+            '<aside epub:type="footnotes"><p id="a#n2">c</p><p id="a#n1">b</p></aside>',
+            "a[^1]\n\n1[^2]\n\n[^2]: c\n\n[^1]: b",
+            id="notes in another order",
+        ),
+        pytest.param(
+            f"<p>a{refer()}</p>"
+            '<aside epub:type="footnote" id="a#n1"><p>b</p><pre>c\n\n  d</pre></aside>'
+            "<p>e</p>",
+            "a[^1]\n\n[^1]: b\n\n    ```\n    c\n\n      d\n    ```\n\ne",
+            id="several blocks",
+        ),
+        pytest.param(
+            f"<ul><li>a{refer()}{NOTE}</li></ul>",
+            "* a[^1]\n\n  [^1]: b",
+            id="in a list",
+        ),
+        pytest.param(
+            f"<p>a{refer('2', 'a#n2')}</p>"
+            '<ol epub:type="footnotes"><li id="a#n1"><p>b</p></li>'
+            '<li id="a#n2"><p>c</p></li><li id="a#n3">d</li></ol>',
+            "a[^1]\n\n1. b\n\n[^1]: c\n\n3. d",
+            id="one item of a list",
+        ),
+        pytest.param(
+            f'<p>a{refer()}</p><p><span><a id="a#n1"></a>1</span>. b</p>',
+            "a[^1]\n\n[^1]: 1\\. b",
+            id="note without a mark of its own",
+        ),
+    ],
+)
+def test_footnote(body: str, markdown: str) -> None:
+    assert convert(body) == markdown
+
+
+@pytest.mark.parametrize(
+    ("note", "markdown"),
+    [
+        ('<a href="a#r">1</a> b', "b"),
+        ('<sup><a href="a#r">1</a></sup>b <a href="a#r">↩</a>', "b"),
+        ('b <a role="doc-backlink" href="a#x">Back</a>', "b"),
+        # Without the number, the sign after it would look lost.
+        ('<a href="a#r">1</a>. b', "1\\. b"),
+        # A reference to another note or figure is text.
+        ('b <a href="a#x">3</a>', "b 3"),
+        ('b <a href="a#r">moth</a>', "b moth"),
+    ],
+)
+def test_back_link_of_a_footnote_is_left_out(note: str, markdown: str) -> None:
+    body = (
+        f'<p id="a#r">a{refer()}</p><p id="a#x">c</p>'
+        f'<p epub:type="footnote" id="a#n1">{note}</p>'
+    )
+
+    assert convert(body) == f"a[^1]\n\nc\n\n[^1]: {markdown}"
+
+
+@pytest.mark.parametrize(
+    ("body", "markdown"),
+    [
+        pytest.param(NOTE, "b", id="no reference, so GitHub would hide the note"),
+        pytest.param(f"<p>a{refer('1', 'a#n9')}</p>{NOTE}", "a1\n\nb", id="no target"),
+        pytest.param(f"<pre>a{refer()}</pre>{NOTE}", "```\na1\n```\n\nb", id="in code"),
+        pytest.param(f"<p><code>a{refer()}</code></p>{NOTE}", "`a1`\n\nb", id="inline"),
+        pytest.param(
+            f"<dl><dt>a{refer()}</dt></dl>{NOTE}",
+            "<dl>\n<dt>a1</dt>\n</dl>\n\nb",
+            id="in HTML",
+        ),
+        pytest.param(
+            f'<p>a{refer()}</p><dl><dd epub:type="footnote" id="a#n1">b</dd></dl>',
+            "a1\n\n<dl>\n<dd>b</dd>\n</dl>",
+            id="note in HTML",
+        ),
+        pytest.param(
+            f'<p>a{refer()}</p><h2 id="a#n1">b</h2>', "a1\n\n## b", id="heading"
+        ),
+        pytest.param(
+            f'<p id="a#n1">a{refer()}</p>', "a1", id="reference inside its target"
+        ),
+        pytest.param(
+            f'<p>a{refer("1", "a")}</p><div id="a"><p>b</p></div>',
+            "a1\n\nb",
+            id="link to a whole file",
+        ),
+        pytest.param(
+            f'<p>a{refer()}</p><p epub:type="footnote" id="a#n1"> </p>',
+            "a1",
+            id="empty note",
+        ),
+        pytest.param(
+            '<p><a href="a#x">1</a>. a</p><p id="a#x">b</p>',
+            "1\\. a\n\nb",
+            id="ordinary link",
+        ),
+    ],
+)
+def test_what_cannot_be_a_footnote_stays_text(body: str, markdown: str) -> None:
     assert convert(body) == markdown

@@ -12,11 +12,23 @@ from markdownify import ATX, MarkdownConverter
 
 from exocampus.source.chapters import ChapterFile
 from exocampus.source.emphasis import Emphasis, mark_emphasis, write_emphasis
+from exocampus.source.epub import EPUB_TYPE
+from exocampus.source.footnotes import (
+    NOTE_NUMBER,
+    NOTE_REFERENCE,
+    TYPES,
+    connect_links,
+)
 from exocampus.source.xhtml import (
+    BLOCK_NAMES,
     BLOCK_TAGS,
+    IMAGE_TAGS,
     LINE_TAGS,
+    SVG,
     XHTML,
+    XLINK_HREF,
     has_block,
+    percent_encode,
     wrap_inline_content,
 )
 
@@ -36,22 +48,27 @@ _CODE = ["code", "kbd", "samp", "tt"]
 _MARKING = ["u", "ins", "mark"]
 # Inline elements with a meaning that Markdown cannot express.
 _HTML_ONLY = ["sup", "sub", "ruby", "math", *_MARKING]
-# Follows inline code during the conversion. XML cannot contain this character.
+# These stand in the result during the conversion, because what has to be written
+# there depends on the character beside them. XML cannot contain them.
 _CODE_END = "\x07"
+_LINK_START = "\x08"
+_REFERENCE_END = "\x0e"
 # Code that holds one of these cannot be Markdown, which would show them as text.
 _NOT_IN_CODE = [*_HTML_ONLY, "s", "img"]
 # Their tags say nothing, and would split the text.
 _PLAIN = [XHTML + name for name in ("span", "font", "big", "small")]
 # These serve the style and the links of the book, and would only be noise.
-_OMITTED_ATTRIBUTES = {"class", "style", "id"}
+_OMITTED_ATTRIBUTES = {"class", "style", "id", TYPES}
 
-_BLOCKS = {"hr", *(tag.removeprefix(XHTML) for tag in BLOCK_TAGS)}
+_BLOCKS = {"hr", *BLOCK_NAMES}
 _EMPTY = {"br", "img", "hr", "col", "wbr"}
 # Where kept HTML gets a new line: before a block, and before the end of a container.
 _HTML_LINE = re.compile(
     rf" *(</(?:table|thead|tbody|tfoot|tr|ul|ol|dl)>|<(?:{'|'.join(sorted(_BLOCKS))})[ >])"
 )
 _SPACE = re.compile(r"[ \t\r\n]+")
+# What would end the URL of a link in Markdown, or start something else in it.
+_NOT_IN_URL = re.compile(r"[\s\x00-\x1f<>()\\`]")
 _LEADING_BLANKS = re.compile(r"\A(?:[ \t\r]*\n)+")
 _LINE_GAP = re.compile(r"[ \t]*\n(?:[ \t]*\n)+")
 _CELL_EDGES = re.compile(r"\A(?:\s|<br>)+|(?:\s|<br>)+\Z")
@@ -61,9 +78,9 @@ _SECTIONS = ["thead", "tbody", "tfoot"]
 def convert_to_markdown(chapter_files: list[ChapterFile]) -> dict[str, str]:
     """Return the Markdown of each chapter file by file name, in the given order.
 
-    The Markdown is CommonMark with the tables and the strikethrough of GitHub. It
-    holds no text that the book does not contain. What Markdown cannot express stays
-    as HTML without its classes, styles and identifiers:
+    The Markdown is CommonMark with the tables, the strikethrough and the footnotes
+    of GitHub. It holds no text that the book does not contain. What Markdown cannot
+    express stays as HTML without its classes, styles and identifiers:
 
     - superscripts, subscripts, ruby, formulas, underlined, inserted and highlighted
       text, definition lists, and lists with letters or with numbers of their own
@@ -72,44 +89,96 @@ def convert_to_markdown(chapter_files: list[ChapterFile]) -> dict[str, str]:
     - code in which something is struck out or one of the above, or that holds an
       image, and inline code with line breaks
 
-    Struck-out text is expected in `<s>`, as in `Book.body`.
+    Struck-out text, links and addresses are expected as in `Book.body`.
 
-    Other markup inside code, such as bold keywords, is left out. Links, images and
-    footnotes get the default form of markdownify, which can lose their meaning.
+    A reference that the book marks with `epub:type` or `role` becomes a footnote when
+    the note is in the same file, outside tables and what stays as HTML. A note that
+    no such reference points to stays ordinary text, because GitHub would hide it.
+    Links to another chapter file, also to a note in it, lead to that file, and links
+    to a place in the same file or to nothing in the text become text.
+
+    An image becomes its alternative text and its address, also when it is a file
+    inside SVG. Other SVG, audio and video keep only the text in them.
+
+    Other markup inside code, such as bold keywords, is left out.
     """
     # The default notation for a line break is two spaces. Keep it: a backslash at
     # the end of a paragraph would be read as text.
     converter = _Converter(heading_style=ATX, escape_misc=True)
-    return {file.name: _convert(converter, file.text) for file in chapter_files}
+    files = _locate_addresses(chapter_files)
+    return {file.name: _convert(converter, file, files) for file in chapter_files}
 
 
-def _convert(converter: MarkdownConverter, text: etree._Element) -> str:
+def _locate_addresses(chapter_files: list[ChapterFile]) -> dict[str, str]:
+    """Map each address in the text to the name of the chapter file with that place.
+
+    The place is where the next text or image is. The element itself can end the file
+    before, or be there only as an empty copy, when a chapter starts directly after it.
+    """
+    files: dict[str, str] = {}
+    pending: list[str] = []
+    for file in chapter_files:
+        for event, element in etree.iterwalk(file.text, events=("start", "end")):
+            text = element.tail
+            if event == "start":
+                text = element.text
+                pending += element.get("id", "").split()
+            if pending and ((text and text.strip()) or element.tag in IMAGE_TAGS):
+                for address in pending:
+                    files.setdefault(address, file.name)
+                pending.clear()
+    for address in pending:
+        files.setdefault(address, chapter_files[-1].name)
+    return files
+
+
+def _convert(
+    converter: MarkdownConverter, file: ChapterFile, files: dict[str, str]
+) -> str:
     # The XML parser of BeautifulSoup shortens whitespace, except where told not to.
     soup = BeautifulSoup(
-        etree.tostring(_simplify(text), encoding="unicode"),
+        etree.tostring(_simplify(file.text), encoding="unicode"),
         "xml",
         preserve_whitespace_tags={"pre"},
     )
+    connect_links(soup, file.name, files, _hides_footnotes)
     markdown = str(converter.convert_soup(soup))
     # The backticks of two pieces of code side by side would run together.
     markdown = markdown.replace(f"{_CODE_END}`", "<!-- -->`").replace(_CODE_END, "")
+    # A link after "!" would be an image.
+    markdown = markdown.replace(f"!{_LINK_START}", r"\!").replace(_LINK_START, "")
+    # With ":", a reference would start a note, and with "(", it would be a link.
+    markdown = re.sub(f"{_REFERENCE_END}([:(])", r"\\\1", markdown)
+    markdown = markdown.replace(_REFERENCE_END, "")
     return write_emphasis(markdown).strip("\n") + "\n"
 
 
 def _simplify(text: etree._Element) -> etree._Element:
     """Return a copy with plainer markup, and names without a namespace.
 
-    Inline elements hold no blocks, `<pre>` has its lines as text, and elements and
-    attributes that say nothing are gone.
+    Inline elements hold no blocks, `<pre>` has its lines as text, and elements that
+    say nothing are gone. Only blocks have an `id`, which also holds those of the
+    inline elements in them. `epub:type` and `role` are together in `TYPES`.
     """
     body = copy.deepcopy(text)
     etree.strip_elements(body, f"{XHTML}script", f"{XHTML}style", with_tail=False)
+    _move_ids_to_blocks(body)
     # Inline Markdown cannot span blocks: "**# Title**" is no longer a heading.
     inline_names = [*_EMPHASIS, *_CODE, *_MARKING]
     for element in list(body.iter(*(XHTML + name for name in inline_names))):
         if has_block(element):
             wrap_inline_content(element, str(element.tag))
             element.tag = f"{XHTML}span"
+    for holder in list(body.iter(f"{SVG}image")):
+        # An image file that SVG only gives a size, as on many covers.
+        source = holder.get(XLINK_HREF) or holder.get("href", "")
+        image = holder.makeelement(f"{XHTML}img", {"src": source})
+        image.tail, holder.text = holder.text, None
+        holder.insert(0, image)
+    for image in body.iter(f"{XHTML}img"):
+        source, alternative = image.get("src", ""), image.get("alt", "")
+        image.attrib.clear()
+        image.attrib.update({"src": source, "alt": alternative})
     for link in body.iter(f"{XHTML}a"):
         if link.get("href") is None or has_block(link):
             link.tag = f"{XHTML}span"
@@ -121,11 +190,20 @@ def _simplify(text: etree._Element) -> etree._Element:
     etree.strip_tags(body, *_PLAIN)
     for element in body.iter(f"{XHTML}*", f"{_MATHML}*"):
         element.tag = etree.QName(element).localname
+        if types := f"{element.get(EPUB_TYPE, '')} {element.get('role', '')}".strip():
+            element.set(TYPES, types)
         for name in list(element.attrib):
-            if name in _OMITTED_ATTRIBUTES or str(name).startswith("{"):
+            if str(name).startswith("{"):
                 del element.attrib[name]
     etree.cleanup_namespaces(body)
     return body
+
+
+def _move_ids_to_blocks(body: etree._Element) -> None:
+    for element in body.iter(etree.Element):
+        if element.tag not in BLOCK_TAGS and (names := element.attrib.pop("id", "")):
+            block = next(element.iterancestors(*BLOCK_TAGS))
+            block.set("id", f"{block.get('id', '')} {names}".strip())
 
 
 def _write_code_lines(code: etree._Element) -> None:
@@ -187,6 +265,8 @@ class _Converter(MarkdownConverter):
             return _convert_code_block(node)
         if node.name in _CODE:
             return self._convert_inline_code(node, parents)
+        if node.name == NOTE_REFERENCE:
+            return _write_note_reference(node)
         if node.name in _HTML_ONLY:
             return self._write_inline_html(node)
         return str(super().process_tag(node, parents))  # type: ignore[misc]
@@ -206,11 +286,26 @@ class _Converter(MarkdownConverter):
     convert_i = convert_em = convert_cite = convert_dfn = convert_var = convert_b
     convert_s = convert_b
 
+    def convert_div(self, el: Tag, text: str, parent_tags: set[str]) -> str:
+        """Write a footnote, or else keep the text apart from what is around it."""
+        if NOTE_NUMBER not in el.attrs:
+            return str(super().convert_div(el, text, parent_tags))  # type: ignore[misc]
+        # Code directly after the colon loses indentation in some readers.
+        start = "\n" if text.lstrip().startswith("```") else " "
+        lines = re.sub(r"\n(?!\n)", "\n    ", start + text.strip())
+        return f"\n\n[^{el[NOTE_NUMBER]}]:{lines}\n\n"
+
+    # The default runs the text of these together with the text beside it.
+    convert_aside = convert_figure = convert_div
+
     def convert_a(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         """Keep the space at the edges, which the default can lose."""
         before, content, after = _split_edges(text)
+        # An address that is its own text needs no change, and stays as it is.
+        if content.replace(r"\_", "_") != el["href"]:
+            el["href"] = percent_encode(str(el["href"]), _NOT_IN_URL)
         link = super().convert_a(el, content, parent_tags)  # type: ignore[misc]
-        return f"{before}{link}{after}"
+        return f"{before}{_LINK_START}{link}{after}"
 
     def convert_q(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         """Leave out the quotation marks, which the book does not contain."""
@@ -223,9 +318,11 @@ class _Converter(MarkdownConverter):
         return str(super().convert_br(el, text, parent_tags))  # type: ignore[misc]
 
     def convert_img(self, el: Tag, text: str, parent_tags: set[str]) -> str:
-        """Keep the image in headings and table cells too."""
-        parents = parent_tags - {"_inline"}
-        return str(super().convert_img(el, text, parents))  # type: ignore[misc]
+        """Keep the image in headings and table cells too, without its title."""
+        alternative = _SPACE.sub(" ", str(el["alt"])).strip()
+        source = percent_encode(str(el["src"]), _NOT_IN_URL)
+        alternative = self.escape(alternative, set())  # type: ignore[attr-defined]
+        return f"![{alternative}]({source})"
 
     def convert_td(self, el: Tag, text: str, parent_tags: set[str]) -> str:
         """Return the content of a cell for one line of a Markdown table."""
@@ -236,13 +333,8 @@ class _Converter(MarkdownConverter):
     convert_th = convert_td
 
     def _convert_table(self, table: Tag, parents: set[str]) -> str:
-        rows = []
-        for part in table.find_all(["tr", *_SECTIONS], recursive=False):
-            is_row = part.name == "tr"
-            for row in [part] if is_row else part.find_all("tr", recursive=False):
-                if cells := row.find_all(["td", "th"], recursive=False):
-                    rows.append(cells)
-        if not rows or not all(_fits_on_line(cell) for row in rows for cell in row):
+        rows = _list_rows(table)
+        if not _fits_in_markdown(rows):
             return _write_html_block(table)
 
         parents = parents | {"table"}
@@ -288,6 +380,17 @@ class _Converter(MarkdownConverter):
         return _write_html(element, write_text)
 
 
+def _write_note_reference(reference: Tag) -> str:
+    return f"[^{reference[NOTE_NUMBER]}]{_REFERENCE_END}"
+
+
+def _hides_footnotes(element: Tag) -> bool:
+    """Tell whether Markdown reads no footnotes in the form that an element gets."""
+    if element.name == "table":
+        return not _fits_in_markdown(_list_rows(element))
+    return element.name in ("dl", "pre", *_CODE) or _has_special_numbers(element)
+
+
 def _has_special_numbers(element: Tag) -> bool:
     """Tell whether it is a list with letters, or numbers that do not just count up."""
     return element.name == "ol" and (
@@ -327,10 +430,13 @@ def _write_html_block(element: Tag) -> str:
 
 def _write_html(element: Tag, write_text: Callable[[PageElement], str]) -> str:
     """Return the element as HTML on one line, except for what `write_text` returns."""
+    if element.name == NOTE_REFERENCE:
+        return _write_note_reference(element)
     name = "code" if element.name == "tt" else element.name
     attributes = "".join(
         f' {key}="{escape(_SPACE.sub(" ", str(value)))}"'
         for key, value in element.attrs.items()
+        if key not in _OMITTED_ATTRIBUTES
     )
     if name in _EMPTY:
         return f"<{name}{attributes}>"
@@ -349,12 +455,30 @@ def _escape_html(text: object) -> str:
 
 def _has_content(element: Tag) -> bool:
     """Tell whether an element shows anything."""
-    return bool(element.get_text().strip()) or element.find("img") is not None
+    return (
+        bool(element.get_text().strip())
+        or element.find(["img", NOTE_REFERENCE]) is not None
+    )
 
 
 def _find_blocks(element: Tag) -> list[Tag]:
     # Faster than a search for the names, which compares every element with each.
     return [child for child in element.find_all(True) if child.name in _BLOCKS]
+
+
+def _list_rows(table: Tag) -> list[list[Tag]]:
+    """Return the cells of each row that has any."""
+    rows = []
+    for part in table.find_all(["tr", *_SECTIONS], recursive=False):
+        is_row = part.name == "tr"
+        for row in [part] if is_row else part.find_all("tr", recursive=False):
+            if cells := row.find_all(["td", "th"], recursive=False):
+                rows.append(list(cells))
+    return rows
+
+
+def _fits_in_markdown(rows: list[list[Tag]]) -> bool:
+    return bool(rows) and all(_fits_on_line(cell) for row in rows for cell in row)
 
 
 def _fits_on_line(cell: Tag) -> bool:
