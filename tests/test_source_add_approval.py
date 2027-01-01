@@ -1,5 +1,6 @@
 """Tests of the screen on which the curator approves what `source add` writes."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -23,15 +24,20 @@ def build_book(path: Path, title: str = "The Paper Garden") -> Path:
     )
 
 
+def split_lines(screen: str) -> list[list[str]]:
+    """Return the words of each line."""
+    return [line.split() for line in screen.splitlines()]
+
+
 def test_enter_accepts_the_proposed_id(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
     result = host.run_in_terminal("source", "add", str(epub), typed="\n")
 
     assert result.returncode == 0
-    assert "The Paper Garden" in result.stderr
+    assert result.stderr.index("Book title") < result.stderr.index("The Paper Garden")
     assert "the-paper-garden" in result.stderr
-    lines = [line.split() for line in result.stderr.splitlines()]
+    lines = split_lines(result.stderr)
     assert ["001.md", "18", "On", "Seeds"] in lines
     assert ["002.md", "10", "On", "Water"] in lines
     [front] = [line for line in lines if line[:1] == ["000.md"]]
@@ -47,6 +53,22 @@ def test_enter_accepts_the_proposed_id(host: Host, exogram: Path) -> None:
     }
     copies = host.home / "xdg-data" / "exocampus" / "sources"
     assert [file.name for file in copies.iterdir()] == ["the-paper-garden.epub"]
+
+
+@pytest.mark.parametrize(
+    ("file_name", "matches"),
+    [("the-paper-garden.epub", True), ("the-paper-garden-2e.epub", False)],
+)
+def test_proposed_id_that_matches_the_file_name_is_confirmed(
+    host: Host, exogram: Path, file_name: str, matches: bool
+) -> None:
+    epub = build_book(host.home / file_name)
+
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+
+    assert result.returncode == 0
+    assert "Source ID:      the-paper-garden" in result.stderr
+    assert ("(matches the file name)" in result.stderr) == matches
 
 
 def build_book_in_parts(path: Path) -> Path:
@@ -85,21 +107,24 @@ def test_screen_follows_a_change_of_level_and_id(host: Host, exogram: Path) -> N
     epub = build_book_in_parts(host.home / "given.epub")
 
     result = host.run_in_terminal(
-        "source", "add", str(epub), typed="1\nl\n2\ni\npaper\n\n"
+        "source", "add", str(epub), typed="1\nl\n2\npaper\n\n"
     )
 
     assert result.returncode == 0
-    _, first, second, third = result.stderr.split("\nFile ")
+    before, first, second = re.split(r"\n *File ", result.stderr)
+    second, third = second.split("Use it as", 1)
+    proposal = before.index("Source ID:      the-paper-garden")
+    assert proposal < before.index("At which level")
     assert "Level 1: 1 entry  (chapters)" in first
     assert "Level 2: 2 entries\n" in first
     assert "Level 3: 1 entry\n" in first
-    assert "19  Part One" in first
+    assert ["001.md", "19", "Part", "One"] in split_lines(first)
     assert "002.md" not in first
     assert "Level 1: 1 entry\n" in second
     assert "Level 2: 2 entries  (chapters)" in second
-    assert "5  Part One" in second
-    assert "9  On Seeds" in second
-    assert "5  On Water" in second
+    assert ["001.md", "5", "Part", "One"] in split_lines(second)
+    assert ["002.md", "9", "On", "Seeds"] in split_lines(second)
+    assert ["003.md", "5", "On", "Water"] in split_lines(second)
     assert "Source ID:      the-paper-garden" in second
     assert "Source ID:      paper\n" in third
     assert read_record(exogram, "paper")["chapter_level"] == 2
@@ -135,10 +160,10 @@ def test_given_level_is_shown_for_approval(host: Host, exogram: Path) -> None:
 def test_answer_that_is_no_choice_does_not_accept(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="no\nl\n\x04")
+    result = host.run_in_terminal("source", "add", str(epub), typed="No!\nThe ID\n\x04")
 
     assert result.returncode == 1
-    assert result.stderr.count("is not one of the choices") == 2
+    assert result.stderr.count("is not a source ID") == 2
     assert_nothing_written(host, exogram)
 
 
@@ -199,7 +224,7 @@ def test_id_of_another_kept_epub_is_not_offered_for_approval(
     assert result.returncode == 0
     assert f"already in use by {proposed}\n" in result.stderr
     assert f"already in use by {typed}\n" in result.stderr
-    assert result.stderr.count("Press Enter to accept") == 1
+    assert result.stderr.count("Accept and write") == 1
     assert (exogram / "texts" / "paper" / "001.md").exists()
     assert proposed.read_bytes() == b"another book"
 
@@ -232,7 +257,9 @@ def test_given_id_of_another_kept_epub_is_refused_before_the_screen(
     assert list(exogram.iterdir()) == []
 
 
-@pytest.mark.parametrize("typed", ["\x04", "2\n\x04", "2\ni\n\x04"])
+@pytest.mark.parametrize(
+    "typed", ["\x04", "2\n\x04", "2\npaper\n\x04", "q\n", "2\nexit\n"]
+)
 def test_cancelling_writes_nothing(host: Host, exogram: Path, typed: str) -> None:
     epub = build_book_in_parts(host.home / "given.epub")
 
@@ -285,7 +312,7 @@ def test_no_approval_is_asked_for_an_epub_that_is_already_added(
 
     assert result.returncode == 1
     assert "already added as book" in result.stderr
-    assert "Press Enter" not in result.stderr
+    assert "Accept and write" not in result.stderr
 
 
 @pytest.mark.parametrize("record", ["{", ""])
@@ -303,7 +330,7 @@ def test_unreadable_record_stops_the_run_before_the_screen(
     assert result.returncode == 1
     assert str(broken) in result.stderr
     assert "Traceback" not in result.stderr
-    assert "Press Enter" not in result.stderr
+    assert "Accept and write" not in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -360,3 +387,12 @@ def test_subtitle_on_the_title_page_is_left_out_of_the_proposed_id(
 
     assert result.returncode == 0
     assert (exogram / "texts" / expected / "001.md").exists()
+
+
+def test_title_is_shown_as_it_is_written(host: Host, exogram: Path) -> None:
+    epub = build_book(host.home / "given.epub", "Paper [bold]:key: Garden")
+
+    result = host.run_in_terminal("source", "add", str(epub), typed="paper\n\n")
+
+    assert result.returncode == 0
+    assert "Paper [bold]:key: Garden" in result.stderr

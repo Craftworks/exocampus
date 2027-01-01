@@ -71,7 +71,7 @@ def add(
         if not can_ask():
             raise _describe_missing_options(epub, book, source_id, chapter_level)
         source_id, chapter_level, chapter_files = ask_for_approval(
-            book, source_id, chapter_level, store
+            epub, book, source_id, chapter_level, store
         )
     else:
         chapter_files = divide_book(book, chapter_level)

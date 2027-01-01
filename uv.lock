@@ -105,6 +105,7 @@ dependencies = [
     { name = "lxml" },
     { name = "markdownify" },
     { name = "pyyaml" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -122,6 +123,7 @@ requires-dist = [
     { name = "lxml", specifier = "==6.2.1" },
     { name = "markdownify", specifier = "==1.2.4" },
     { name = "pyyaml", specifier = "==6.0.5" },
+    { name = "rich", specifier = "==15.0.0" },
     { name = "typer", specifier = "==0.30.3" },
 ]
 

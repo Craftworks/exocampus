@@ -62,7 +62,8 @@ class Host:
         try:
             with subprocess.Popen(
                 [EXOCAMPUS, *arguments],
-                env={"HOME": str(self.home), **self._xdg},
+                # A dumb terminal gets no colours, which would be in the way here.
+                env={"HOME": str(self.home), "TERM": "dumb", **self._xdg},
                 stdin=command_side,
                 stdout=subprocess.PIPE,
                 stderr=command_side,
