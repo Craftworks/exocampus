@@ -1,11 +1,14 @@
 """What the modules that work on the XHTML of a book share."""
 
 import posixpath
-from urllib.parse import unquote
+import re
+from urllib.parse import quote, unquote
 
 from lxml import etree
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
+SVG = "{http://www.w3.org/2000/svg}"
+XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
 HEADING_TAGS = [f"{XHTML}h{level}" for level in range(1, 7)]
 BLOCK_TAGS = {
@@ -19,8 +22,37 @@ BLOCK_TAGS = {
         ).split()
     ),
 }
+# The same names without the namespace.
+BLOCK_NAMES = {tag.removeprefix(XHTML) for tag in BLOCK_TAGS}
+IMAGE_TAGS = {f"{XHTML}img", f"{SVG}svg"}
 # The blocks that start and end a line of preformatted code.
 LINE_TAGS = {*HEADING_TAGS, *(XHTML + name for name in "dd div dt li p td th".split())}
+
+# The start of a link that leaves the book: a scheme, or a host without one.
+_OUTSIDE = re.compile(r"[a-z][a-z0-9+.-]*:|//", re.IGNORECASE)
+# What has a meaning in an address, or would end it.
+_RESERVED_IN_ADDRESS = re.compile(r"[\s\x00-\x1f%#?:]")
+
+
+def is_link_in_book(href: str) -> bool:
+    """Tell whether a link, as written in the book or as an address, stays in it."""
+    return _OUTSIDE.match(href.strip()) is None
+
+
+def write_address(name: str, fragment: str = "") -> str:
+    """Return the address of a file in the EPUB, or of a place in it.
+
+    An address is a URL relative to the root of the EPUB, such as
+    `OEBPS/a%20b.xhtml#n1`. One place has one spelling, which holds no whitespace, so
+    addresses can be compared as text.
+    """
+    parts = [name, fragment] if fragment else [name]
+    return "#".join(percent_encode(part, _RESERVED_IN_ADDRESS) for part in parts)
+
+
+def percent_encode(text: str, characters: re.Pattern[str]) -> str:
+    """Write the characters of `text` that the pattern matches as in a URL."""
+    return characters.sub(lambda match: quote(match[0], safe=""), text)
 
 
 def resolve_link(base: str, href: str) -> tuple[str, str]:

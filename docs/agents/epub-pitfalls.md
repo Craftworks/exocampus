@@ -32,6 +32,11 @@ The library behaviour was checked with lxml 6.2.1, beautifulsoup4 4.15.0, markdo
 - **Code next to code:** the backticks of `<code>a</code><code>b</code>` run together. Put an empty HTML comment between them.
 - **Rows longer than the header:** a GitHub table drops the cells beyond its header row. Make the header as wide as the longest row.
 - **Blank lines in HTML:** a blank line ends most HTML blocks in CommonMark, so code inside a table kept as HTML falls out of it. Write the line breaks in that code as `&#10;`.
+- **Footnotes without a reference:** GitHub does not show a footnote when nothing in the same file refers to it. Write such a note as ordinary text.
+- **Signs next to links and footnote references:** Markdown reads `![1](002.md)` as an image, `[^1](see)` as a link and `[^1]: text` at the start of a line as the body of a footnote. When the sign comes from the book, put a backslash before the `!`, the `(` or the `:`. The comparison does not notice a footnote number that is lost this way, because the number is optional there.
+- **Code at the start of a footnote:** `markdown-it-py` takes one space of indentation from a fence that directly follows `[^1]: `. Start the fence on the next line, indented by four spaces.
+- **Comparing BeautifulSoup tags:** `==`, `in` and `hash()` look at the whole content of a tag, so two equal notes count as one and large ones are slow. Compare with `is` or `id()`.
+- **Unwrapping BeautifulSoup tags:** `unwrap()` leaves the text in several pieces, and `markdownify` then misses what it has to escape, such as `1` and `. a`. Call `smooth()` afterwards.
 - **Angle brackets in ordinary text:** by default `markdownify` turns `&lt;T&gt;` into `<T>`, which Markdown reads as a tag. Pass `escape_misc=True`.
 - **Defaults of `markdownify`:** each of these needs an override.
 

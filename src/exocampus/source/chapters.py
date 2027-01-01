@@ -7,14 +7,13 @@ from typing import NamedTuple
 from lxml import etree
 
 from exocampus.source.epub import Book, TocEntry
-from exocampus.source.xhtml import BLOCK_TAGS, HEADING_TAGS, XHTML
+from exocampus.source.xhtml import BLOCK_TAGS, HEADING_TAGS, IMAGE_TAGS, XHTML
 
 _PARAGRAPH_TAGS = [f"{XHTML}p", *HEADING_TAGS]
 _TABLE = f"{XHTML}table"
 _ROW = f"{XHTML}tr"
 _SECTION_TAGS = [XHTML + name for name in ("caption", "thead", "tbody", "tfoot")]
 _CELL_TAGS = [f"{XHTML}td", f"{XHTML}th"]
-_IMAGE_TAGS = [f"{XHTML}img", "{http://www.w3.org/2000/svg}svg"]
 
 
 @dataclass(frozen=True)
@@ -24,7 +23,9 @@ class ChapterFile:
     `name` is the file name, such as `001.md`. `title` is the title of the
     table-of-contents entry that starts the file, which can be empty, or `None` for
     the text before the first entry. `text` is an XHTML `<body>` that shares nothing
-    with the book it came from.
+    with the book it came from. Its elements are as in `Book.body`, with the same
+    addresses. Where a file starts inside an element, it has a copy of that element
+    with the same `id`.
     """
 
     name: str
@@ -92,7 +93,7 @@ def divide_book(book: Book, chapter_level: int) -> list[ChapterFile]:
             text[:0] = images
             images = []
             texts.append((titles[original], text))
-        elif next(text.iter(*_IMAGE_TAGS), None) is not None:
+        elif next(text.iter(*IMAGE_TAGS), None) is not None:
             images.extend(text)
     before = copies[book.body]
     (texts[-1][1] if texts else before).extend(images)
@@ -292,7 +293,7 @@ def _find_text(
             if event == "start":
                 if has_image and element in starts:
                     return None
-                has_image = has_image or element.tag in _IMAGE_TAGS
+                has_image = has_image or element.tag in IMAGE_TAGS
             place = _TextPlace(element, event == "end")
             if place.is_visible():
                 return place

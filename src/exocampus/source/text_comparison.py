@@ -2,13 +2,12 @@
 
 import codecs
 import re
-from collections.abc import Iterable, Set
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
 from html.entities import html5
 from html.parser import HTMLParser
 from itertools import islice, takewhile
-from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from xml.parsers import expat
 
@@ -16,27 +15,12 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
-from exocampus.source.epub import EPUB_TYPE, Book
+from exocampus.source.epub import Book
+from exocampus.source.note_markup import NOTES, is_note_link, read_types
 from exocampus.source.xhtml import LINE_TAGS, XHTML
 
 # Their content is not text that a reader sees.
 _HIDDEN_TAGS = {f"{XHTML}script", f"{XHTML}style"}
-
-# Values of `epub:type` and `role`.
-_NOTE_REFERENCES = {"noteref", "doc-noteref"}
-_BACK_LINKS = {"backlink", "doc-backlink"}
-_NOTES = set(
-    "footnote footnotes endnote endnotes rearnote rearnotes "
-    "doc-footnote doc-endnote doc-endnotes".split()
-)
-# Such as "1", "[1]", "1, 2", "*", "a", "iv", "注1", "Note 1" and the arrow of a back
-# link. Some books open a note from a word of the sentence, which has to be kept.
-_NOTE_NUMBER = re.compile(
-    r"\W*(note|[訳原脚]?[注註])?"
-    r"[\W\d⁰¹²³⁴-⁹①-⑳]*"
-    r"([a-z]|(xl|l?x{0,3})(ix|iv|v?i{0,3}))?\W*",
-    re.IGNORECASE,
-)
 
 # How many characters an error shows before and after the first difference.
 _CONTEXT = 50
@@ -201,14 +185,20 @@ def _collect_element(
 ) -> None:
     if element.tag in _HIDDEN_TAGS:
         return
-    types = set(f"{element.get(EPUB_TYPE, '')} {element.get('role', '')}".split())
-    is_in_note = is_in_note or not types.isdisjoint(_NOTES)
+    types = read_types(element)
+    is_in_note = is_in_note or not types.isdisjoint(NOTES)
     kind = _Kind.TEXT
     # Code is one piece, whatever is inside it: Markdown has no footnotes there.
     if collector.kind is _Kind.TEXT:
         if element.tag == f"{XHTML}pre":
             kind = _Kind.CODE
-        elif _is_note_link(element, types, is_in_note):
+        # Only for these, because it reads all text inside the element.
+        elif (types or "href" in element.keys()) and is_note_link(
+            types,
+            element.get("href", ""),
+            "".join(element.itertext()),
+            is_in_note=is_in_note,
+        ):
             kind = _Kind.OPTIONAL_TEXT
     if kind is not _Kind.TEXT:
         collector.start(kind)
@@ -227,19 +217,6 @@ def _collect_element(
     elif element.tag in LINE_TAGS and collector.kind is not _Kind.CODE:
         # Keeps the text of an error readable.
         collector.add(" ")
-
-
-def _is_note_link(
-    element: ElementTree.Element, types: Set[str], is_in_note: bool
-) -> bool:
-    """Tell whether the element is the number of a footnote or a link back to it."""
-    if not types.isdisjoint(_BACK_LINKS):
-        return True
-    href = element.get("href", "")
-    is_link_to_place = "#" in href and not urlsplit(href).scheme
-    if types.isdisjoint(_NOTE_REFERENCES) and not (is_in_note and is_link_to_place):
-        return False
-    return _NOTE_NUMBER.fullmatch("".join(element.itertext())) is not None
 
 
 _XML_DECLARATION = re.compile(r"\s*<\?xml\s.*?\?>", re.DOTALL)

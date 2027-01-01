@@ -16,13 +16,20 @@ from lxml import etree
 from exocampus.errors import CuratorError
 from exocampus.source.book_title import BookTitle, divide_title
 from exocampus.source.strikethrough import StrikethroughReader
-from exocampus.source.xhtml import XHTML, resolve_link
+from exocampus.source.xhtml import (
+    XHTML,
+    XLINK_HREF,
+    is_link_in_book,
+    resolve_link,
+    write_address,
+)
 
 EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 _PACKAGE = "{http://www.idpf.org/2007/opf}"
 _DUBLIN_CORE = "{http://purl.org/dc/elements/1.1/}"
 _NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
+_LINK_ATTRIBUTES = ("href", "src", XLINK_HREF)
 
 
 @dataclass(frozen=True)
@@ -57,9 +64,13 @@ class Book:
     in it has a target. `body` is one XHTML `<body>` with the text in reading order:
     each child is a `<div>` with the content of one file. It holds no comments or
     processing instructions. Text that the book strikes out, by a tag or in CSS, is
-    inside `<s>`, which holds no blocks; no other tag strikes text out. `text_files`
-    holds the files that `body` was read from, in the same order, for checking that
-    reading them lost no text.
+    inside `<s>`, which holds no blocks; no other tag strikes text out. Its links, in
+    `href`, `src` and `xlink:href`, are addresses as `write_address` returns them,
+    except those that leave the book. The `id` of an element holds all addresses that
+    lead to it, separated by spaces, so the target of a link has that address in its
+    `id`. Where the book gives several elements the same address, it means the first.
+    `text_files` holds the files that `body` was read from, in the same order, for
+    checking that reading them lost no text.
     """
 
     epub: bytes
@@ -193,7 +204,7 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
 
     body = etree.Element(f"{XHTML}body", nsmap={None: XHTML[1:-1]})
     text_files: list[TextFile] = []
-    targets: dict[tuple[str, str], etree._Element] = {}
+    targets: dict[str, etree._Element] = {}
     strikethrough = StrikethroughReader(archive.read_if_present)
     for itemref in package.iterfind(f".//{_PACKAGE}itemref"):
         item_id = itemref.get("idref")
@@ -212,14 +223,24 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         document = copy.deepcopy(document)
         document.tag = f"{XHTML}div"
         body.append(document)
-        targets[name, ""] = document
         for element in document.iter():
-            anchors = [element.get("id")]
-            if element.tag == f"{XHTML}a":
-                anchors.append(element.get("name"))
-            for anchor in anchors:
-                if anchor:
-                    targets.setdefault((name, anchor), element)
+            # A file is a place too, without a fragment.
+            anchors = [""] if element is document else []
+            if anchor := element.attrib.pop("id", ""):
+                anchors.append(anchor)
+            if element.tag == f"{XHTML}a" and (
+                anchor := element.attrib.pop("name", "")
+            ):
+                anchors.append(anchor)
+            addresses = [write_address(name, anchor) for anchor in anchors]
+            for address in addresses:
+                targets.setdefault(address, element)
+            if addresses:
+                element.set("id", " ".join(addresses))
+            for attribute in _LINK_ATTRIBUTES:
+                link = element.get(attribute)
+                if link is not None and is_link_in_book(link):
+                    element.set(attribute, write_address(*resolve_link(name, link)))
 
     # A book with both kinds has the NCX only for readers without EPUB 3.
     tocs = [
@@ -317,11 +338,11 @@ def _locate(
     archive: _Archive,
     toc_name: str,
     link: _Link,
-    targets: dict[tuple[str, str], etree._Element],
+    targets: dict[str, etree._Element],
 ) -> TocEntry:
     target = None
     if link.href is not None:
-        target = targets.get(resolve_link(toc_name, link.href))
+        target = targets.get(write_address(*resolve_link(toc_name, link.href)))
         if target is None:
             raise archive.error(
                 f'the entry "{link.title}" of its table of contents points to '
