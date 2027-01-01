@@ -326,3 +326,37 @@ def test_missing_options_are_named_without_a_terminal(
     named = [name for name in ["--id", "--toc-depth"] if name in result.stderr]
     assert named == missing
     assert_nothing_written(host, exogram)
+
+
+@pytest.mark.parametrize(
+    ("title_page", "expected"),
+    [
+        # The title page shows the subtitle as a text of its own.
+        (
+            "<p>THE PAPER GARDEN</p><p>All About <i>Folded</i> Moths</p>",
+            "the-paper-garden",
+        ),
+        # It shows the whole title in one piece, so "Folded Moths" is no subtitle.
+        (
+            "<h1>The Paper Garden All About Folded Moths</h1>"
+            "<p>All about folded moths</p>",
+            "the-paper-garden-all-about-folded-moths",
+        ),
+        # A short phrase from the title can stand anywhere.
+        ("<p>Folded moths</p>", "the-paper-garden-all-about-folded-moths"),
+    ],
+)
+def test_subtitle_on_the_title_page_is_left_out_of_the_proposed_id(
+    host: Host, exogram: Path, title_page: str, expected: str
+) -> None:
+    epub = build_epub(
+        host.home / "given.epub",
+        {"title.xhtml": title_page, "a.xhtml": "<h1>Seeds</h1>"},
+        nav=nav_entry("Seeds", "../text/a.xhtml"),
+        title="<dc:title>The Paper Garden All About Folded Moths</dc:title>",
+    )
+
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+
+    assert result.returncode == 0
+    assert (exogram / "texts" / expected / "001.md").exists()

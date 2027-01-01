@@ -41,7 +41,7 @@ def ask_for_approval(
     _show(f"{book.title or 'A book without a title'}\n")
     _show("Press Ctrl-C at any time to cancel. Nothing is written until you accept.")
     if source_id is None:
-        source_id = propose_source_id(book.title)
+        source_id = propose_source_id(book.title.removesuffix(book.subtitle))
         if source_id is None:
             _show("\nNo source ID can be made from the title.")
         if source_id is None or not _check_id(source_id, book, store):

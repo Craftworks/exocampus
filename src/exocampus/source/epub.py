@@ -3,6 +3,7 @@
 import codecs
 import copy
 import io
+import itertools
 import posixpath
 import re
 import zipfile
@@ -43,15 +44,18 @@ class Book:
     """The content of an EPUB.
 
     `epub` is the EPUB file itself, byte for byte. `title` is the first title that
-    the EPUB states, on one line, and empty when it states none. `language` is the
-    first language that the EPUB states, as it is written there. `toc` holds the
-    outermost entries, and at least one entry in it has a target. `body` is one
-    XHTML `<body>` with the text in reading order: each child is a `<div>` with
-    the content of one file. It holds no comments or processing instructions.
+    the EPUB states, on one line, and empty when it states none. `subtitle` is the
+    end of `title` that the title page shows as a text of its own, and empty when
+    there is none. `language` is the first language that the EPUB states, as it is
+    written there. `toc` holds the outermost entries, and at least one entry in it
+    has a target. `body` is one XHTML `<body>` with the text in reading order: each
+    child is a `<div>` with the content of one file. It holds no comments or
+    processing instructions.
     """
 
     epub: bytes
     title: str
+    subtitle: str
     language: str
     toc: list[TocEntry]
     body: etree._Element
@@ -203,11 +207,52 @@ def _read_book(archive: _Archive, epub: bytes) -> Book:
         toc = [_locate(archive, name, link, targets) for link in links]
         if any(_points_to_text(entry) for entry in toc):
             return Book(
-                epub=epub, title=title, language=language, toc=toc, body=body
+                epub=epub,
+                title=title,
+                subtitle=_find_subtitle(title, body),
+                language=language,
+                toc=toc,
+                body=body,
             )
     raise archive.error(
         "it has no table of contents with an entry that points to its text"
     )
+
+
+def _find_subtitle(title: str, body: etree._Element) -> str:
+    """Return the longest end of `title` that is the whole text of an element.
+
+    Only the first elements count, because the title page is among them. An end of
+    one or two words does not, because it can also be a phrase inside the title. An
+    element with the whole title, not divided further, shows that there is no such
+    part.
+    """
+    words = [(word.start(), word[0].casefold()) for word in _WORD.finditer(title)]
+    wanted = [word for _, word in words]
+
+    def count_end(element: etree._Element) -> int:
+        """Return how many words the element has if they end the title, or 0."""
+        found: list[str] = []
+        for text in element.itertext():
+            found += _WORD.findall(text.casefold())
+            if len(found) > len(wanted):
+                return 0
+        return len(found) if len(found) > 2 and wanted[-len(found) :] == found else 0
+
+    longest = 0
+    for element in itertools.islice(body.iter(), _TITLE_PAGE_ELEMENTS):
+        length = count_end(element)
+        if length < len(wanted):
+            longest = max(longest, length)
+        elif length and not any(
+            0 < count_end(part) < length for part in element.iterdescendants()
+        ):
+            return ""
+    return title[words[-longest][0] :] if longest else ""
+
+
+_WORD = re.compile(r"\w+")
+_TITLE_PAGE_ELEMENTS = 500
 
 
 @dataclass(frozen=True)
