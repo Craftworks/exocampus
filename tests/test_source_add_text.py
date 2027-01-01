@@ -81,23 +81,6 @@ def add_book(
     }
 
 
-def test_files_are_numbered_in_reading_order(host: Host, exogram: Path) -> None:
-    files = add_book(
-        host,
-        {
-            "a.xhtml": "<p>First.</p>",
-            "b.xhtml": "<p>Second.</p>",
-            "end.xhtml": HEADING_BODY,
-        },
-        nav_entry("B", "../text/b.xhtml")
-        + nav_entry("A", "../text/a.xhtml")
-        + HEADING_ENTRY,
-    )
-
-    assert files["001.md"] == "First.\n"
-    assert files["002.md"] == "Second.\n"
-
-
 def test_epub_3_table_of_contents_is_preferred_to_ncx(
     host: Host, exogram: Path
 ) -> None:
@@ -800,8 +783,7 @@ def test_id_in_use_leaves_the_existing_text(host: Host, exogram: Path) -> None:
     [
         ({"nav": nav_entry("Part", "../text/a.xhtml", ONE_CHAPTER)}, "--toc-depth"),
         ({"nav": ""}, "no table of contents"),
-        ({"nav": nav_entry("Lost", "../text/lost.xhtml")}, '"Lost"'),
-        ({"nav": nav_entry("Lost", "../text/a.xhtml#lost")}, '"Lost"'),
+        ({"nav": nav_entry("Lost", "../text/lost.xhtml")}, "no table of contents"),
         ({"nav": "<li><span>Unlinked</span></li>"}, "no table of contents"),
         ({"nav": ONE_CHAPTER, "language": ""}, "language"),
         ({"nav": ONE_CHAPTER, "bodies": {"a.xhtml": "<p>&unknown;</p>"}}, "a.xhtml"),

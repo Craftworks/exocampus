@@ -46,7 +46,10 @@ def add(
     """Add a source to Exogram from an EPUB, and keep a copy of the EPUB.
 
     Before writing, the command compares the converted text with the EPUB, and stops
-    when text was lost or changed.
+    when text was lost or changed. It refuses an EPUB with DRM, without a table of
+    contents or without a language, and one whose table of contents points to a place
+    that an existing file does not have. It only warns about an entry that points to a
+    missing file, and about entries that are not in reading order.
 
     The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
     ~/.local/share. A failed run leaves Exogram as it was. If the command is killed
@@ -67,6 +70,8 @@ def add(
             "Use only lowercase ASCII letters, digits and hyphens in --id."
         )
     book = read_epub(epub)
+    for warning in book.warnings:
+        typer.echo(f"Warning: {warning}", err=True)
     added = store.find_by_epub(book.epub)
     if added is not None:
         if source_id not in (None, added.source_id):
