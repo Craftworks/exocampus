@@ -25,10 +25,15 @@ build-backend = "uv_build"
 strict = true
 files = ["src", "tests"]
 
+[tool.pytest.ini_options]
+# More workers save little time and leave the machine less room for other work.
+addopts = "-n 4"
+
 [dependency-groups]
 dev = [
     "mypy==2.5.0",
     "pytest==9.2.0",
+    "pytest-xdist==3.9.0",
     "types-lxml==2026.2.16",
     "types-pyyaml==6.0.12.20261230",
 ]

@@ -50,6 +50,8 @@ docker compose run --build --rm test
 uv run --locked pytest tests/test_source_add.py
 ```
 
+テストは複数のプロセスで並列に実行される。`--pdb` でデバッグするときは、1つのプロセスで実行する `-n 0` を付ける。
+
 実際の Exogram に触れずにコマンドを試すには、`scripts/sandbox` を通して実行する。代わりに、一時ディレクトリに作った試用の Exogram とデータディレクトリが使われる。
 
 ```sh

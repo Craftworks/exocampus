@@ -36,6 +36,7 @@ Commands are named noun first, then verb: `exocampus source add`.
 ## Tests
 
 - Test through the command, run as a subprocess with the `host` fixture, and check only what is visible from outside: files, exit status, stdout and stderr. Also test a module directly, through its public functions, only when it has behaviour that a test cannot trigger through the command, or when its input falls into many cases. Do not test helper functions directly.
+- Tests run in parallel, in any order: a test must not depend on another test or share files, ports or other state with it.
 - Replace `claude` with a fake one placed first in `PATH`.
 - Build every test EPUB for the test, with an invented title and invented text. This repository is public, and the real sources are under copyright: their titles, file names and text stay out of code, tests, commits, issues and pull requests. Describe a real book by its structure, such as "a book without heading tags".
 
