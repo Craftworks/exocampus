@@ -44,43 +44,37 @@ def ask_for_approval(
     chapter_level: int | None,
     store: SourceStore,
 ) -> Approval:
-    """Show what will be written until the curator accepts it, with any changes.
+    """Let the curator settle the ID, and then approve how the book is divided.
 
     `epub` is the path that `book` was read from. `source_id` must be valid and free
-    in `store` for the book. When it is `None`, the screen proposes an ID, or asks
-    for one when it can propose none that is free. When `chapter_level` is `None`, the
-    curator chooses it before the files are shown. The approved ID is valid and free
-    for the book. Nothing is written. Raises `typer.Abort` when the curator cancels.
-    Call it only when `can_ask()`.
+    in `store` for the book. When it is `None`, the curator accepts a proposed ID or
+    types one. When `chapter_level` is `None`, the curator chooses it. The curator
+    then sees the files, and can change the level until they are right.
+    The approved ID is valid and free for the book. Nothing is written. Raises
+    `typer.Abort` when the curator cancels. Call it only when `can_ask()`.
     """
     _show_book(book)
-    _show("Nothing is written until you accept. Type q or exit to cancel.", "dim")
+    _show("Nothing is written until you accept the files.", "dim")
     if source_id is None:
-        source_id = propose_source_id(book.title.main)
-        if source_id is None:
-            _show("\nNo source ID can be made from the title.", "yellow")
-        if source_id is None or not _check_id(source_id, book, store):
-            source_id = _ask_for_id(book, store)
+        source_id = _ask_for_id(epub, book, store)
     if chapter_level is None:
-        _show_id(source_id, epub)
         chapter_level = _ask_for_level(book)
 
-    chapter_files = divide_book(book, chapter_level)
     has_levels = len(book.toc_level_sizes) > 1
-    _show_files(chapter_files)
     while True:
+        chapter_files = divide_book(book, chapter_level)
+        _show_files(chapter_files)
         _show_id(source_id, epub)
         _show_level(book, chapter_level)
-        _show_choices(has_levels)
-        answer = _ask(">")
+        choices = {"Enter": "Accept and write the files"}
+        if has_levels:
+            choices["l"] = "Change the chapter level"
+        _show_choices(choices)
+        while (answer := _ask(">")) != "" and not (answer == "l" and has_levels):
+            _show(f"{answer!r} is not one of the choices.", "yellow")
         if answer == "":
             return Approval(source_id, chapter_level, chapter_files)
-        if answer == "l" and has_levels:
-            chapter_level = _ask_for_level(book)
-            chapter_files = divide_book(book, chapter_level)
-            _show_files(chapter_files)
-        elif _check_id(answer, book, store):
-            source_id = answer
+        chapter_level = _ask_for_level(book)
 
 
 def _show_book(book: Book) -> None:
@@ -150,28 +144,45 @@ def _show_levels(book: Book, chapter_level: int | None = None) -> None:
         )
 
 
-def _show_choices(has_levels: bool) -> None:
-    choices = Table(box=None, show_header=False, padding=(0, 2))
-    choices.add_column(style="bold cyan", no_wrap=True)
-    choices.add_column()
-    choices.add_row("Enter", "Accept and write the files")
-    choices.add_row("any other text", "Use it as the source ID instead")
-    if has_levels:
-        choices.add_row("l", "Change the chapter level")
-    choices.add_row("q, exit, Ctrl-C", "Cancel")
+def _show_choices(choices: dict[str, str]) -> None:
+    """Show what the curator can type and what it does. Cancelling is always added."""
+    table = Table(box=None, show_header=False, padding=(0, 2))
+    table.add_column(style="bold cyan", no_wrap=True)
+    table.add_column()
+    for typed, effect in choices.items():
+        table.add_row(typed, effect)
+    table.add_row("q, exit, Ctrl-C", "Cancel")
     _console.print()
-    _console.print(choices)
+    _console.print(table)
 
 
 def _count_characters(file: ChapterFile) -> int:
     return sum(map(len, "".join(file.text.itertext()).split()))
 
 
-def _ask_for_id(book: Book, store: SourceStore) -> str:
-    """Ask until the curator types an ID that is valid and free."""
-    while not _check_id(source_id := _ask("Source ID:"), book, store):
-        pass
-    return source_id
+def _ask_for_id(epub: Path, book: Book, store: SourceStore) -> str:
+    """Propose an ID if possible, and ask until there is one that is valid and free."""
+    proposed = propose_source_id(book.title.main)
+    if proposed is None:
+        _show("\nNo source ID can be made from the title.", "yellow")
+    elif not _check_id(proposed, book, store):
+        proposed = None
+    if proposed is None:
+        _show_choices({"any text": "Use it as the source ID"})
+    else:
+        _show_id(proposed, epub)
+        _show_choices(
+            {
+                "Enter": "Accept this source ID",
+                "any other text": "Use it as the source ID instead",
+            }
+        )
+    while True:
+        answer = _ask(">")
+        if answer == "" and proposed is not None:
+            return proposed
+        if _check_id(answer, book, store):
+            return answer
 
 
 def _check_id(source_id: str, book: Book, store: SourceStore) -> bool:

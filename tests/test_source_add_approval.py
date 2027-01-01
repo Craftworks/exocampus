@@ -37,7 +37,7 @@ def read_box(screen: str) -> list[list[str]]:
 def test_enter_accepts_the_proposed_id(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n\n")
 
     assert result.returncode == 0
     assert ["Main", "title", "?", "The", "Paper", "Garden"] in read_box(result.stderr)
@@ -69,7 +69,7 @@ def test_proposed_id_that_matches_the_file_name_is_confirmed(
 ) -> None:
     epub = build_book(host.home / file_name)
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n\n")
 
     assert result.returncode == 0
     assert "Source ID:      the-paper-garden" in result.stderr
@@ -108,16 +108,17 @@ def assert_nothing_written(host: Host, exogram: Path) -> None:
     assert not (host.home / "xdg-data").exists()
 
 
-def test_screen_follows_a_change_of_level_and_id(host: Host, exogram: Path) -> None:
+def test_id_is_settled_before_the_files_and_they_follow_the_level(
+    host: Host, exogram: Path
+) -> None:
     epub = build_book_in_parts(host.home / "given.epub")
 
     result = host.run_in_terminal(
-        "source", "add", str(epub), typed="1\nl\n2\npaper\n\n"
+        "source", "add", str(epub), typed="paper\n1\nl\n2\n\n"
     )
 
     assert result.returncode == 0
     before, first, second = re.split(r"\n *File ", result.stderr)
-    second, third = second.split("Use it as", 1)
     proposal = before.index("Source ID:      the-paper-garden")
     assert proposal < before.index("At which level")
     assert "Level 1: 1 entry  (chapters)" in first
@@ -130,8 +131,9 @@ def test_screen_follows_a_change_of_level_and_id(host: Host, exogram: Path) -> N
     assert ["001.md", "5", "Part", "One"] in split_lines(second)
     assert ["002.md", "9", "On", "Seeds"] in split_lines(second)
     assert ["003.md", "5", "On", "Water"] in split_lines(second)
-    assert "Source ID:      the-paper-garden" in second
-    assert "Source ID:      paper\n" in third
+    for plan in (first, second):
+        assert "Source ID:      paper\n" in plan
+        assert "Use it as the source ID" not in plan
     assert read_record(exogram, "paper")["chapter_level"] == 2
     assert (exogram / "texts" / "paper" / "003.md").exists()
     assert [file.name for file in (exogram / "texts").iterdir()] == ["paper"]
@@ -155,7 +157,7 @@ def test_given_level_is_shown_for_approval(host: Host, exogram: Path) -> None:
     epub = build_book_in_parts(host.home / "given.epub")
 
     result = host.run_in_terminal(
-        "source", "add", str(epub), "--toc-depth", "2", typed="\n"
+        "source", "add", str(epub), "--toc-depth", "2", typed="\n\n"
     )
 
     assert result.returncode == 0
@@ -165,10 +167,10 @@ def test_given_level_is_shown_for_approval(host: Host, exogram: Path) -> None:
 def test_answer_that_is_no_choice_does_not_accept(host: Host, exogram: Path) -> None:
     epub = build_book(host.home / "given.epub")
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="No!\nThe ID\n\x04")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\nother\nl\n\x04")
 
     assert result.returncode == 1
-    assert result.stderr.count("is not a source ID") == 2
+    assert result.stderr.count("is not one of the choices") == 2
     assert_nothing_written(host, exogram)
 
 
@@ -240,7 +242,7 @@ def test_id_under_which_the_same_epub_is_kept_is_proposed(
     epub = build_book(host.home / "given.epub")
     keep_epub(host, "the-paper-garden", epub.read_bytes())
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n\n")
 
     assert result.returncode == 0
     assert (exogram / "texts" / "the-paper-garden" / "001.md").exists()
@@ -263,7 +265,7 @@ def test_given_id_of_another_kept_epub_is_refused_before_the_screen(
 
 
 @pytest.mark.parametrize(
-    "typed", ["\x04", "2\n\x04", "2\npaper\n\x04", "q\n", "2\nexit\n"]
+    "typed", ["\x04", "q\n", "\n\x04", "\n2\n\x04", "paper\n2\nl\nexit\n"]
 )
 def test_cancelling_writes_nothing(host: Host, exogram: Path, typed: str) -> None:
     epub = build_book_in_parts(host.home / "given.epub")
@@ -388,7 +390,7 @@ def test_subtitle_on_the_title_page_is_left_out_of_the_proposed_id(
         title="<dc:title>The Paper Garden All About Folded Moths</dc:title>",
     )
 
-    result = host.run_in_terminal("source", "add", str(epub), typed="\n")
+    result = host.run_in_terminal("source", "add", str(epub), typed="\n\n")
 
     assert result.returncode == 0
     assert (exogram / "texts" / expected / "001.md").exists()
