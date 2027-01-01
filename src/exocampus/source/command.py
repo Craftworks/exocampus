@@ -13,6 +13,7 @@ from exocampus.source.epub import Book, read_epub
 from exocampus.source.markdown_conversion import convert_to_markdown
 from exocampus.source.source_id import is_valid_source_id
 from exocampus.source.store import SourceStore
+from exocampus.source.text_comparison import TextDifference, find_text_difference
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -43,6 +44,9 @@ def add(
     ] = None,
 ) -> None:
     """Add a source to Exogram from an EPUB, and keep a copy of the EPUB.
+
+    Before writing, the command compares the converted text with the EPUB, and stops
+    when text was lost or changed.
 
     The copy is exocampus/sources/<source ID>.epub in $XDG_DATA_HOME, by default
     ~/.local/share. A failed run leaves Exogram as it was. If the command is killed
@@ -86,6 +90,9 @@ def add(
     else:
         chapter_files = divide_book(book, chapter_level)
     markdown_files = convert_to_markdown(chapter_files)
+    difference = find_text_difference(book, markdown_files)
+    if difference is not None:
+        raise _describe_difference(epub, difference)
     directory = store.save(
         source_id,
         epub=book.epub,
@@ -109,6 +116,19 @@ def _settle_chapter_level(
     raise CuratorError(
         f"The table of contents of {epub} has no level {toc_depth}.\n"
         f"Give the level of the chapters with --toc-depth, {choice}."
+    )
+
+
+def _describe_difference(epub: Path, difference: TextDifference) -> CuratorError:
+    """Return the error for a text that the conversion has changed."""
+    return CuratorError(
+        f"The converted text of {epub} does not match the EPUB. Nothing was written.\n"
+        f"The first difference is in {difference.epub_file} in the EPUB:\n"
+        f"  {difference.epub_text}\n"
+        f"The converted text in {difference.markdown_file or 'Markdown'} is:\n"
+        f"  {difference.markdown_text}\n"
+        "Exocampus cannot convert this place without changing its text. Look at the "
+        "place in the EPUB to find the cause."
     )
 
 

@@ -649,6 +649,26 @@ def test_book_that_cannot_be_divided_is_refused(
     assert reason in result.stderr
 
 
+def test_text_changed_by_the_conversion_stops_the_command(
+    host: Host, exogram: Path
+) -> None:
+    epub = build_epub(
+        host.home / "b.epub",
+        # A heading in Markdown is one line, so it cannot hold lines of code.
+        {"a.xhtml": "<p>Fold.</p>", "b.xhtml": "<h1><pre>if x:\n    y()</pre></h1>"},
+        nav=ONE_CHAPTER + nav_entry("B", "../text/b.xhtml"),
+    )
+
+    result = host.run("source", "add", str(epub), "--id", "book")
+
+    assert_refused(result, exogram)
+    assert not (host.home / "xdg-data").exists()
+    assert str(epub) in result.stderr
+    assert "OEBPS/text/b.xhtml" in result.stderr
+    assert r"\nif x:\n    y()" in result.stderr
+    assert "002.md" in result.stderr
+
+
 @pytest.mark.parametrize("content", [None, b"not a ZIP"], ids=["missing", "not a ZIP"])
 def test_file_that_is_not_an_epub_is_named(
     host: Host, exogram: Path, content: bytes | None
